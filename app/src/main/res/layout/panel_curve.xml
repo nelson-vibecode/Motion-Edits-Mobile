@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#1E1238"
+    android:clickable="true"
+    android:elevation="10dp"
+    android:focusable="true"
+    android:orientation="horizontal">
+
+    <!-- Esquerda: voltar, trecho anterior/seguinte, mais -->
+    <LinearLayout
+        android:layout_width="48dp"
+        android:layout_height="match_parent"
+        android:background="#0D0818"
+        android:orientation="vertical">
+
+        <ImageButton
+            android:id="@+id/btnCvBack"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:contentDescription="@string/close_panel"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_tf_back" />
+
+        <TextView
+            android:id="@+id/btnCvPrev"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:contentDescription="@string/curve_prev"
+            android:gravity="center"
+            android:text="‹"
+            android:textColor="@color/white"
+            android:textSize="28sp" />
+
+        <TextView
+            android:id="@+id/btnCvNext"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:contentDescription="@string/curve_next"
+            android:gravity="center"
+            android:text="›"
+            android:textColor="@color/white"
+            android:textSize="28sp" />
+
+        <ImageButton
+            android:id="@+id/btnCvMore"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:contentDescription="@string/tf_more"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_tf_more" />
+    </LinearLayout>
+
+    <!-- Centro: abas das salas + gráfico da curva + texto do trecho -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/cvRooms"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp" />
+    </HorizontalScrollView>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:padding="6dp">
+
+        <com.edition.mynative.movemotion.CurveEditorView
+            android:id="@+id/cvEditor"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <TextView
+            android:id="@+id/cvInfo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="8dp"
+            android:textColor="#9A9A9A"
+            android:textSize="11sp" />
+
+        <!-- Botão giratório (relógio): acerta o tempo do trecho, 0,1 s por passo -->
+        <com.edition.mynative.movemotion.TimeDialView
+            android:id="@+id/cvDial"
+            android:layout_width="76dp"
+            android:layout_height="76dp"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="4dp"
+            android:contentDescription="@string/curve_dial" />
+    </FrameLayout>
+    </LinearLayout>
+
+    <!-- Direita: curvas prontas -->
+    <ScrollView
+        android:layout_width="68dp"
+        android:layout_height="match_parent"
+        android:background="#0D0818"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/cvPresets"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="4dp" />
+    </ScrollView>
+
+    <!-- Grupos: Bézier, dinâmicas e degraus -->
+    <LinearLayout
+        android:id="@+id/cvCats"
+        android:layout_width="56dp"
+        android:layout_height="match_parent"
+        android:background="#07040D"
+        android:orientation="vertical"
+        android:padding="4dp" />
+</LinearLayout>

@@ -1,0 +1,247 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_sheet"
+    android:clickable="true"
+    android:elevation="14dp"
+    android:focusable="true"
+    android:orientation="horizontal">
+
+    <!-- Abas + conteúdo -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="66dp"
+            android:orientation="horizontal"
+            android:paddingTop="8dp">
+
+            <LinearLayout
+                android:id="@+id/tabShape"
+                style="@style/PanelTab">
+
+                <ImageView
+                    android:id="@+id/iconShape"
+                    style="@style/PanelIcon"
+                    android:src="@drawable/ic_tab_shapes" />
+
+                <TextView
+                    android:id="@+id/labelShape"
+                    style="@style/PanelLabel"
+                    android:text="@string/panel_shapes" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/tabMedia"
+                style="@style/PanelTab">
+
+                <ImageView
+                    android:id="@+id/iconMedia"
+                    style="@style/PanelIcon"
+                    android:src="@drawable/ic_tab_media" />
+
+                <TextView
+                    android:id="@+id/labelMedia"
+                    style="@style/PanelLabel"
+                    android:text="@string/panel_media" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/tabAudio"
+                style="@style/PanelTab">
+
+                <ImageView
+                    android:id="@+id/iconAudio"
+                    style="@style/PanelIcon"
+                    android:src="@drawable/ic_tab_audio" />
+
+                <TextView
+                    android:id="@+id/labelAudio"
+                    style="@style/PanelLabel"
+                    android:text="@string/panel_audio" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/tabObject"
+                style="@style/PanelTab">
+
+                <ImageView
+                    android:id="@+id/iconObject"
+                    style="@style/PanelIcon"
+                    android:src="@drawable/ic_tab_object" />
+
+                <TextView
+                    android:id="@+id/labelObject"
+                    style="@style/PanelLabel"
+                    android:text="@string/panel_object" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/tabTemplate"
+                style="@style/PanelTab">
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+
+                    <ImageView
+                        android:id="@+id/iconTemplate"
+                        style="@style/PanelIcon"
+                        android:layout_gravity="center_horizontal"
+                        android:src="@drawable/ic_tab_template" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="top|end"
+                        android:layout_marginTop="-7dp"
+                        android:layout_marginEnd="2dp"
+                        android:background="@drawable/bg_badge_new"
+                        android:paddingStart="3dp"
+                        android:paddingTop="1dp"
+                        android:paddingEnd="3dp"
+                        android:paddingBottom="1dp"
+                        android:text="@string/badge_new"
+                        android:textColor="#2B2100"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/labelTemplate"
+                    style="@style/PanelLabel"
+                    android:text="@string/panel_template" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="@color/panel_content">
+
+            <!-- Grade de formas (preenchida em código) -->
+            <LinearLayout
+                android:id="@+id/shapeGrid"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:paddingStart="7dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="7dp"
+                android:paddingBottom="12dp" />
+
+            <!-- Pedido de acesso à mídia -->
+            <LinearLayout
+                android:id="@+id/permissionGroup"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="17dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:lineSpacingExtra="2dp"
+                    android:text="@string/media_permission_text"
+                    android:textColor="@color/white"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/btnAllowAccess"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="19dp"
+                    android:background="@drawable/bg_button_dark"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingStart="20dp"
+                    android:paddingTop="12dp"
+                    android:paddingEnd="20dp"
+                    android:paddingBottom="12dp"
+                    android:text="@string/allow_access"
+                    android:textAllCaps="true"
+                    android:textColor="@color/white"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Mensagem das demais abas / mídia liberada -->
+            <TextView
+                android:id="@+id/txtPanelMessage"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:lineSpacingExtra="3dp"
+                android:padding="17dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- Coluna lateral -->
+    <LinearLayout
+        android:layout_width="66dp"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingTop="5dp"
+        android:paddingBottom="5dp">
+
+        <LinearLayout
+            android:id="@+id/btnFreeDraw"
+            style="@style/PanelSideItem">
+
+            <ImageView
+                style="@style/PanelIcon"
+                android:src="@drawable/ic_draw_free" />
+
+            <TextView
+                style="@style/PanelLabel"
+                android:text="@string/draw_free" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnVectorDraw"
+            style="@style/PanelSideItem">
+
+            <ImageView
+                style="@style/PanelIcon"
+                android:src="@drawable/ic_draw_vector" />
+
+            <TextView
+                style="@style/PanelLabel"
+                android:text="@string/draw_vector" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/btnTextTool"
+            style="@style/PanelSideItem">
+
+            <ImageView
+                style="@style/PanelIcon"
+                android:src="@drawable/ic_text_aa" />
+
+            <TextView
+                style="@style/PanelLabel"
+                android:text="@string/text_tool" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnClosePanel"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:contentDescription="@string/close_panel"
+            android:scaleType="center"
+            android:src="@drawable/ic_close" />
+    </LinearLayout>
+</LinearLayout>

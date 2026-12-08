@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_neon_panel"
+    android:clickable="true"
+    android:elevation="7dp"
+    android:fillViewport="true"
+    android:focusable="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="5dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:orientation="horizontal">
+            <ImageButton
+                android:id="@+id/btnToolSpeed"
+                style="@style/ToolTileIcon"
+                android:contentDescription="@string/tool_speed"
+                android:src="@drawable/ic_tool_speed" />
+            <ImageButton
+                android:id="@+id/btnToolSplitLeft"
+                style="@style/ToolTileIcon"
+                android:contentDescription="@string/tool_split_left"
+                android:src="@drawable/ic_tool_split_left" />
+            <ImageButton
+                android:id="@+id/btnToolSplit"
+                style="@style/ToolTileIcon"
+                android:contentDescription="@string/tool_split"
+                android:src="@drawable/ic_tool_split" />
+            <ImageButton
+                android:id="@+id/btnToolSplitRight"
+                style="@style/ToolTileIcon"
+                android:contentDescription="@string/tool_split_right"
+                android:src="@drawable/ic_tool_split_right" />
+            <ImageButton
+                android:id="@+id/btnToolMute"
+                style="@style/ToolTileIcon"
+                android:contentDescription="@string/tool_mute"
+                android:src="@drawable/ic_tool_volume" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="63dp"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/btnToolFill"
+                style="@style/ToolTile"
+                android:drawableTop="@drawable/ic_tool_fill"
+                android:text="@string/tool_fill" />
+            <TextView
+                android:id="@+id/btnToolBorder"
+                style="@style/ToolTile"
+                android:drawableTop="@drawable/ic_tool_border"
+                android:text="@string/tool_border" />
+            <TextView
+                android:id="@+id/btnToolOpacity"
+                style="@style/ToolTile"
+                android:drawableTop="@drawable/ic_tool_opacity"
+                android:text="@string/tool_opacity" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="63dp"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/btnToolTransform"
+                style="@style/ToolTile"
+                android:drawableTop="@drawable/ic_tool_transform"
+                android:text="@string/tool_transform" />
+            <TextView
+                android:id="@+id/btnToolEditShape"
+                style="@style/ToolTile"
+                android:drawableTop="@drawable/ic_tab_shapes"
+                android:text="@string/tool_edit_shape" />
+            <TextView
+                android:id="@+id/btnToolEffects"
+                style="@style/ToolTile"
+                android:drawableTop="@drawable/ic_tool_effects"
+                android:text="@string/tool_effects" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

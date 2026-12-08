@@ -1,0 +1,2690 @@
+package com.edition.mynative.movemotion
+
+import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.OpenableColumns
+import android.text.InputType
+import android.view.Choreographer
+import android.view.View
+import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.PopupMenu
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.content.ContextCompat
+import com.edition.mynative.movemotion.audio.AudioEngine
+import com.edition.mynative.movemotion.databinding.ActivityProjectBinding
+import com.edition.mynative.movemotion.databinding.ItemClipBinding
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.roundToInt
+import org.json.JSONArray
+
+/**
+ * Tela do projeto: barra superior, preview (na resolução/proporção/cor escolhidas),
+ * barra de ferramentas e timeline. O projeto é carregado pelo id salvo.
+ */
+class ProjectActivity : AppCompatActivity() {
+
+    private var _binding: ActivityProjectBinding? = null
+    private val binding: ActivityProjectBinding
+        get() = checkNotNull(_binding) { "Activity has been destroyed" }
+
+    private lateinit var project: Project
+    private lateinit var addPanel: AddPanel
+    private lateinit var props: PropertyPanel
+    private lateinit var transform: TransformPanel
+    private lateinit var curve: CurvePanel
+    private lateinit var shapeEdit: ShapeEditPanel
+    private lateinit var fill: FillPanel
+    private var locked = false
+    private lateinit var hub: MediaHub
+    private lateinit var audio: AudioEngine
+
+    // Desfazer/refazer: instantâneos JSON das camadas
+    private val undoStack = mutableListOf<String>()
+    private val redoStack = mutableListOf<String>()
+    private var lastSnap = ""
+    private val marks = mutableListOf<Mark>()
+    /** Resolução do preview: lado menor em px (144, 240...); 0 = FULL. Só vale para o preview. */
+    private var previewP = 0
+
+    private val pickMedia = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importMedia(uri)
+    }
+    private val pickFillImage = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: Exception) {
+                // sem permissão persistente: ainda funciona nesta sessão
+            }
+            if (::fill.isInitialized) fill.setImage(uri.toString(), selected)
+        }
+    }
+    private val pickAudio = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importMedia(uri)
+    }
+
+    private val layers = mutableListOf<ShapeLayer>()
+
+    /** Camadas marcadas por "Selecionar todas" (vazio = vale só a camada selecionada). */
+    private val multi = LinkedHashSet<String>()
+
+    /** Modo seleção: false = barra de ações, true = barra de alinhar. */
+    private var alignMode = false
+
+    /** Editar grupo: enquanto não for null, só os membros dele aparecem e podem ser editados. */
+    private var editingGroup: ShapeLayer? = null
+
+    /** O painel de borda aberto é o de um grupo: a borda escolhida vale para as formas de dentro. */
+    private var groupBorderOpen = false
+    private var copiedLayers: List<ShapeLayer> = emptyList()
+    private var copiedStyle: ShapeLayer? = null
+    private var copiedMotion: ShapeLayer? = null
+    private var selected: ShapeLayer? = null
+
+    // Reprodução: tempo atual em segundos e relógio pelo Choreographer (sincronizado com o vsync)
+    private var time = 0f
+    private var playing = false
+    private var lastFrameNanos = 0L
+    private val clipBars = mutableListOf<Pair<ShapeLayer, View>>()
+
+    // Claude Engine: na reprodução, baixa sozinho os pixels do vídeo no preview se o aparelho engasgar
+    @Suppress("DEPRECATION")
+    private val quality by lazy { com.edition.mynative.movemotion.engine.AdaptiveQuality(windowManager.defaultDisplay.refreshRate) }
+    private var userSide = 1920
+
+    /** Sala de keyframes atual (a ferramenta aberta decide; o gráfico também pode trocar). */
+    private var room = Track.MOVE
+
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!playing || _binding == null) return
+            if (lastFrameNanos != 0L) {
+                quality.onFrame((frameTimeNanos - lastFrameNanos) / 1_000_000f, SystemClock.uptimeMillis())
+                val side = quality.side(userSide)
+                if (hub.previewSide != side) hub.previewSide = side
+                val dt = ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceAtMost(0.1f)
+                // o relógio mestre é o som que está saindo no alto-falante: o preview acompanha o
+                // áudio (sem áudio no projeto, ou se a saída falhar, usa o relógio de vídeo)
+                val heard = audio.clockTime()
+                var t = if (heard.isNaN()) time + dt else maxOf(heard, time)
+                val total = totalDuration()
+                if (t >= total) {
+                    t %= total // reprodução em loop
+                    audio.resync()
+                }
+                setTime(t)
+                audio.update(layers, time, true)
+            }
+            lastFrameNanos = frameTimeNanos
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    /** Voltar fecha o painel de adicionar; depois tira a seleção da forma; só então sai do projeto. */
+    private val backCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            when {
+                addPanel.isOpen -> addPanel.close()
+                multi.isNotEmpty() -> exitSelection()
+                curve.isOpen -> curve.close()
+                fill.isOpen -> fill.close()
+                shapeEdit.isOpen -> shapeEdit.close()
+                props.isOpen -> props.close()
+                transform.isOpen -> transform.close()
+                selected != null -> select(null)
+                editingGroup != null -> exitGroupEdit()
+            }
+        }
+    }
+
+    private fun updateBack() {
+        backCallback.isEnabled = (::addPanel.isInitialized && addPanel.isOpen) ||
+            (::props.isInitialized && props.isOpen) ||
+            multi.isNotEmpty() || editingGroup != null ||
+            (::curve.isInitialized && curve.isOpen) ||
+            (::shapeEdit.isInitialized && shapeEdit.isOpen) ||
+            (::fill.isInitialized && fill.isOpen) ||
+            (::transform.isInitialized && transform.isOpen) || selected != null
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val id = intent.getStringExtra(EXTRA_ID)
+        val loaded = id?.let { ProjectStore.get(this, it) }
+        if (loaded == null) {
+            finish()
+            return
+        }
+        project = loaded
+
+        _binding = ActivityProjectBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        applyComposition(project.width, project.height, project.background)
+        setupTopBar()
+
+        addPanel = AddPanel(
+            activity = this,
+            b = binding.addPanel,
+            onShapePicked = { type -> addShape(type) },
+            onPickMedia = { pickMedia.launch(arrayOf("video/*", "image/*")) },
+            onPickAudio = { pickAudio.launch(arrayOf("audio/*")) },
+            onAddText = { promptText(null) },
+            onOpenChanged = { updateBack() }
+        )
+        onBackPressedDispatcher.addCallback(this, backCallback)
+        binding.btnAddMedia.setOnClickListener { addPanel.open() }
+        // segurar o dedo num ícone mostra o nome dele (nenhum botão foi removido)
+        listOf(
+            binding.btnUndo, binding.btnRedo, binding.btnSkipStart, binding.btnPlayLoop,
+            binding.btnSkipEnd, binding.btnAddLayer, binding.btnFit, binding.btnLock,
+            binding.btnSettings, binding.btnExport, binding.btnAddMedia
+        ).forEach { v -> v.contentDescription?.let { androidx.appcompat.widget.TooltipCompat.setTooltipText(v, it) } }
+        listOf(
+            binding.toolsPanel.btnToolSpeed, binding.toolsPanel.btnToolSplitLeft,
+            binding.toolsPanel.btnToolSplit, binding.toolsPanel.btnToolSplitRight,
+            binding.toolsPanel.btnToolMute
+        ).forEach { v -> v.contentDescription?.let { androidx.appcompat.widget.TooltipCompat.setTooltipText(v, it) } }
+        // o quadrado com + é o menu de camadas (duplicar, copiar, colar...); o + verde adiciona objetos
+        binding.btnAddLayer.setOnClickListener { showLayerMenu(it) }
+
+        // modo seleção (barra verde): agrupar, máscaras, excluir e alinhar
+        binding.btnSelClose.setOnClickListener { exitSelection() }
+        binding.btnSelGroup.setOnClickListener { groupSelected(0) }
+        binding.btnSelMask.setOnClickListener { groupSelected(1) }
+        binding.btnSelMaskInv.setOnClickListener { groupSelected(2) }
+        binding.btnSelDelete.setOnClickListener { deleteMulti() }
+        binding.btnSelNext.setOnClickListener {
+            alignMode = true
+            updateSelectionUi()
+        }
+        binding.btnAlignClose.setOnClickListener { exitSelection() }
+        binding.btnGroupEditBack.setOnClickListener { exitGroupEdit() }
+        binding.btnAlignBack.setOnClickListener {
+            alignMode = false
+            updateSelectionUi()
+        }
+        listOf(
+            binding.btnAl0, binding.btnAl1, binding.btnAl2, binding.btnAl3,
+            binding.btnAl4, binding.btnAl5, binding.btnAl6, binding.btnAl7
+        ).forEachIndexed { i, b -> b.setOnClickListener { alignSelected(i) } }
+
+        setupShapes()
+    }
+
+    /** Liga o preview, a barra da forma e o painel de ferramentas. */
+    private fun setupShapes() {
+        hub = MediaHub(
+            this,
+            onReady = { _binding?.player?.redraw() },
+            // a fonte acabou de carregar: o quadro antigo não a inclui, então remonta
+            onLoaded = {
+                if (_binding != null) {
+                    requestVideoFrames()
+                    pushFrame()
+                }
+            }
+        )
+        audio = AudioEngine(this)
+
+        layers.addAll(ProjectStore.loadLayers(this, project.id))
+        marks.addAll(ProjectStore.loadMarks(this, project.id))
+        lastSnap = snapshot()
+        audio.prepare(layers) // já decodifica o som para o play não esperar
+        binding.composition.layers = scopeLayers()
+        binding.composition.isVisibleAt = { isVisibleAt(it) }
+        binding.composition.onPick = { layer -> select(layer) }
+        binding.composition.onChanged = {
+            pushFrame()
+            if (::transform.isInitialized && transform.isOpen) transform.refresh()
+        }
+        binding.composition.onCommit = {
+            if (multi.isNotEmpty()) layers.filter { it.id in multi }.forEach { it.captureChanged(time) }
+            else selected?.captureChanged(time)
+            commit()
+        }
+
+        binding.btnShapeBack.setOnClickListener { select(null) }
+        binding.btnShapeDelete.setOnClickListener { deleteSelected() }
+        binding.btnShapeMore.setOnClickListener { showMore(it) }
+
+        binding.edtShapeName.setOnEditorActionListener { v, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                saveShapeName()
+                v.clearFocus()
+                hideKeyboard(v)
+                true
+            } else false
+        }
+
+        props = PropertyPanel(
+            activity = this,
+            root = binding.propPanel,
+            title = binding.propTitle,
+            closeButton = binding.btnPropClose,
+            content = binding.propContent,
+            currentTime = { time },
+            onChange = {
+                selected?.let {
+                    if (it.kind == LayerKind.TEXT) hub.refreshText(it)
+                    if (groupBorderOpen && it.kind == LayerKind.GROUP) applyGroupBorder(it)
+                }
+                pushFrame()
+            },
+            onCommit = {
+                selected?.let { if (groupBorderOpen && it.kind == LayerKind.GROUP) applyGroupBorder(it) }
+                commit()
+                refreshClips()
+            },
+            onStructure = {
+                refreshClips()
+                setTime(time)
+            },
+            onOpenChanged = { updateBack() },
+            onRoom = { setRoom(it) }
+        )
+
+        transform = TransformPanel(
+            activity = this,
+            b = binding.transformPanel,
+            project = { project },
+            previewSize = { Pair(binding.composition.width, binding.composition.height) },
+            currentTime = { time },
+            onChange = { pushFrame() },
+            onCommit = {
+                commit()
+                refreshClips()
+            },
+            onOpenChanged = { updateBack() },
+            onOpenCurve = {
+                val l = selected
+                if (l != null) {
+                    val r = transform.room
+                    transform.close()
+                    curve.open(l, r)
+                }
+            },
+            onRoom = { setRoom(it) },
+            onPivotEdit = { binding.composition.pivotEdit = it }
+        )
+
+        curve = CurvePanel(
+            activity = this,
+            b = binding.curvePanel,
+            currentTime = { time },
+            onChange = { pushFrame() },
+            onCommit = {
+                commit()
+                refreshClips()
+            },
+            onOpenChanged = { updateBack() },
+            onRoom = { setRoom(it) }
+        )
+
+        shapeEdit = ShapeEditPanel(
+            activity = this,
+            b = binding.shapeEditPanel,
+            currentTime = { time },
+            onChange = { pushFrame() },
+            onCommit = {
+                commit()
+                refreshClips()
+            },
+            onOpenChanged = { updateBack() },
+            onOpenCurve = { track ->
+                val l = selected
+                if (l != null) {
+                    shapeEdit.close()
+                    curve.open(l, track)
+                }
+            },
+            onRoom = { setRoom(it) },
+            onChangeType = {
+                val l = selected
+                if (l != null) {
+                    shapeEdit.close()
+                    props.showEditShape(l)
+                }
+            }
+        )
+
+        fill = FillPanel(
+            activity = this,
+            b = binding.fillPanel,
+            currentTime = { time },
+            onChange = {
+                selected?.let {
+                    if (it.kind == LayerKind.TEXT) hub.refreshText(it)
+                    if (it.kind == LayerKind.GROUP) applyGroupFill(it)
+                }
+                pushFrame()
+            },
+            onCommit = {
+                selected?.let { if (it.kind == LayerKind.GROUP) applyGroupFill(it) }
+                commit()
+                refreshClips()
+            },
+            onOpenChanged = { updateBack() },
+            onPickImage = { pickFillImage.launch(arrayOf("image/*")) },
+            onOpenCurve = { track ->
+                val l = selected
+                if (l != null) {
+                    fill.close()
+                    curve.open(l, track)
+                }
+            },
+            onRoom = { setRoom(it) },
+            onEyedropper = { on -> setLoupe(on) }
+        )
+
+        val tools = binding.toolsPanel
+        tools.btnToolFill.setOnClickListener {
+            val l = selected ?: return@setOnClickListener
+            if (l.kind == LayerKind.SHAPE || l.kind == LayerKind.TEXT || l.kind == LayerKind.GROUP ||
+                l.kind == LayerKind.IMAGE || l.kind == LayerKind.VIDEO
+            ) {
+                props.close()
+                fill.open(l)
+            }
+            else soon(R.string.only_shapes_text)
+        }
+        tools.btnToolBorder.setOnClickListener {
+            val l = selected ?: return@setOnClickListener
+            if (l.kind != LayerKind.AUDIO) {
+                // grupo: a borda escolhida vale para as formas de dentro
+                groupBorderOpen = l.kind == LayerKind.GROUP
+                props.showBorder(l)
+            } else {
+                soon(R.string.no_visual)
+            }
+        }
+        tools.btnToolOpacity.setOnClickListener { visualTool { props.showOpacity(it) } }
+        tools.btnToolTransform.setOnClickListener {
+            visualTool {
+                props.close()
+                transform.open(it)
+            }
+        }
+        // efeitos do grupo: valem para o grupo inteiro (o grupo é desenhado como uma camada só)
+        // Efeitos: tela própria, separada do editor (o preview pausa ao sair); por enquanto só fundo e título
+        tools.btnToolEffects.setOnClickListener {
+            groupBorderOpen = false
+            props.close()
+            // para tudo ANTES de sair (play, áudio, quadros): nada do preview roda enquanto a tela de Efeitos está aberta
+            pause()
+            startActivity(android.content.Intent(this, EffectsActivity::class.java))
+        }
+        props.onSetSpeed = { g, v -> setGroupSpeed(g, v) }
+        tools.btnToolSpeed.setOnClickListener {
+            groupBorderOpen = false
+            selected?.let { props.showSpeed(it) }
+        }
+        tools.btnToolEditShape.setOnClickListener {
+            val l = selected ?: return@setOnClickListener
+            when (l.kind) {
+                LayerKind.SHAPE -> {
+                    props.close()
+                    shapeEdit.open(l)
+                }
+                LayerKind.TEXT -> promptText(l)
+                LayerKind.GROUP -> enterGroupEdit(l)
+                // imagem/vídeo: "editar a forma" é escolher o molde que recorta a mídia (máscara de recorte)
+                LayerKind.IMAGE, LayerKind.VIDEO ->
+                    if (l.groupId == null) pickMaskShape(binding.toolsPanel.btnToolEditShape, l)
+                    else soon(R.string.mask_in_group)
+                else -> soon(R.string.no_visual)
+            }
+        }
+        tools.btnToolMute.setOnClickListener {
+            val l = selected ?: return@setOnClickListener
+            if (l.kind == LayerKind.VIDEO || l.kind == LayerKind.AUDIO) {
+                showVolumeDialog(l)
+            } else {
+                soon(R.string.no_audio_layer)
+            }
+        }
+        tools.btnToolSplitLeft.setOnClickListener { trimLeft() }
+        tools.btnToolSplit.setOnClickListener { splitAtPlayhead() }
+        tools.btnToolSplitRight.setOnClickListener { trimRight() }
+
+        // Reprodução e navegação no tempo
+        binding.btnPlayLoop.setOnClickListener { if (playing) pause() else play() }
+        binding.btnSkipStart.setOnClickListener { pause(); setTime(0f) }
+        binding.btnSkipEnd.setOnClickListener { pause(); setTime(totalDuration()) }
+        binding.ruler.onScrubStart = { pause() }
+        binding.markOverlay.ruler = binding.ruler
+        binding.ruler.onViewChanged = { binding.markOverlay.invalidate() }
+        binding.ruler.onTap = { x, y -> onRulerTap(x, y) }
+        binding.txtTimecode.setOnClickListener { toggleMarkAtPlayhead() }
+        binding.txtTimecode.setOnLongClickListener { showMarksMenu(it); true }
+        refreshMarks()
+        binding.ruler.onScrub = { t -> setTime(t) }
+
+        // Arrastar na horizontal em qualquer ponto da timeline também navega pelo tempo
+        binding.clipScroll.onDragStart = { pause() }
+        binding.clipScroll.onDrag = { dx -> setTime(time - dx / binding.ruler.pixelsPerSecond) }
+        // pinça (dois dedos) na timeline ou na régua: zoom
+        binding.clipScroll.onZoom = { f -> zoomTimeline(f) }
+        binding.clipScroll.onZoomRows = { f -> zoomRows(f) }
+        binding.ruler.onZoom = { f -> zoomTimeline(f) }
+
+        binding.btnUndo.setOnClickListener { undo() }
+        binding.btnRedo.setOnClickListener { redo() }
+        binding.btnFit.setOnClickListener { fitTimeline() }
+        binding.btnFull.setOnClickListener { showPreviewResolutionMenu(it) }
+        applyPreviewResolution(
+            getSharedPreferences("movemotion_prefs", MODE_PRIVATE).getInt("preview_p", 0), save = false
+        )
+        updateUndoButtons()
+
+        refreshClips()
+        setTime(0f)
+    }
+
+    private fun visualTool(action: (ShapeLayer) -> Unit) {
+        val l = selected ?: return
+        groupBorderOpen = false
+        if (l.hasVisual) action(l) else soon(R.string.no_visual)
+    }
+
+    // ---- Desfazer / refazer ----
+
+    private fun snapshot(): String = org.json.JSONObject()
+        .put("layers", ProjectStore.layersToJson(layers))
+        .put("marks", ProjectStore.marksToJson(marks))
+        .toString()
+
+    /** Chamar depois de qualquer mudança concluída: salva e guarda um ponto de desfazer. */
+    private fun commit() {
+        val s = snapshot()
+        if (s != lastSnap) {
+            undoStack.add(lastSnap)
+            if (undoStack.size > 60) undoStack.removeAt(0)
+            redoStack.clear()
+            lastSnap = s
+            updateUndoButtons()
+        }
+        saveLayers()
+    }
+
+    private fun undo() {
+        props.close()
+        transform.close()
+        curve.close()
+        shapeEdit.close()
+        fill.close()
+        if (undoStack.isEmpty()) return
+        redoStack.add(lastSnap)
+        lastSnap = undoStack.removeAt(undoStack.lastIndex)
+        applySnapshot(lastSnap)
+    }
+
+    private fun redo() {
+        props.close()
+        transform.close()
+        curve.close()
+        shapeEdit.close()
+        fill.close()
+        if (redoStack.isEmpty()) return
+        undoStack.add(lastSnap)
+        lastSnap = redoStack.removeAt(redoStack.lastIndex)
+        applySnapshot(lastSnap)
+    }
+
+    private fun applySnapshot(json: String) {
+        val parsed = try {
+            if (json.trimStart().startsWith("{")) {
+                val o = org.json.JSONObject(json)
+                ProjectStore.layersFromJson(o.getJSONArray("layers")) to
+                    ProjectStore.marksFromJson(o.optJSONArray("marks"))
+            } else {
+                ProjectStore.layersFromJson(JSONArray(json)) to marks.toList()
+            }
+        } catch (e: Exception) {
+            return
+        }
+        val restored = parsed.first
+        marks.clear()
+        marks.addAll(parsed.second)
+        refreshMarks()
+        val keepId = selected?.id
+        val hadSelection = selected != null
+        layers.clear()
+        layers.addAll(restored)
+        layers.forEach { hub.refreshText(it) }
+        binding.composition.layers = scopeLayers()
+        selected = layers.firstOrNull { it.id == keepId }
+        if (selected != null || hadSelection) applySelectionUi()
+        saveLayers()
+        refreshClips()
+        setTime(time)
+        updateUndoButtons()
+        updateBack()
+    }
+
+    private fun updateUndoButtons() {
+        val b = _binding ?: return
+        b.btnUndo.isEnabled = undoStack.isNotEmpty()
+        b.btnUndo.alpha = if (undoStack.isNotEmpty()) 1f else 0.35f
+        b.btnRedo.isEnabled = redoStack.isNotEmpty()
+        b.btnRedo.alpha = if (redoStack.isNotEmpty()) 1f else 0.35f
+    }
+
+    // ---- Importar mídia e texto ----
+
+    private fun displayName(uri: Uri): String? = try {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Descobre se é vídeo, imagem ou áudio, lê as dimensões em segundo plano e cria a camada. */
+    private fun importMedia(uri: Uri) {
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: Exception) {
+        }
+        val mime = contentResolver.getType(uri) ?: ""
+        val kind = when {
+            mime.startsWith("video/") -> LayerKind.VIDEO
+            mime.startsWith("image/") -> LayerKind.IMAGE
+            mime.startsWith("audio/") -> LayerKind.AUDIO
+            else -> {
+                soon(R.string.media_unsupported)
+                return
+            }
+        }
+        addPanel.close()
+        soon(R.string.importing)
+        val id = UUID.randomUUID().toString()
+        val startAt = time
+        val app = applicationContext
+        Thread {
+            var source: MediaSource? = null
+            var aspect = 1f
+            var dur = 0f
+            var ok: Boolean
+            when (kind) {
+                LayerKind.IMAGE -> {
+                    val s = ImageSource(id)
+                    ok = s.load(app, uri)
+                    aspect = s.aspect
+                    source = s
+                }
+                LayerKind.VIDEO -> {
+                    val s = VideoSource(app, id, uri)
+                    ok = s.open()
+                    aspect = s.aspect
+                    dur = s.durationSec
+                    source = s
+                }
+                else -> {
+                    dur = audioDurationSec(app, uri)
+                    ok = dur > 0f
+                }
+            }
+            val name = displayName(uri)
+            runOnUiThread {
+                if (_binding == null || !ok) {
+                    source?.release()
+                    if (_binding != null) soon(R.string.media_unsupported)
+                } else {
+                    source?.let { hub.put(id, it) }
+                    addMediaLayer(id, uri, kind, aspect, dur, startAt, name)
+                }
+            }
+        }.start()
+    }
+
+    private fun compAspect() = project.width.toFloat() / project.height.coerceAtLeast(1)
+
+    private fun addMediaLayer(
+        id: String, uri: Uri, kind: LayerKind, aspect: Float, dur: Float, startAt: Float, fileName: String?
+    ) {
+        val bound = if (kind == LayerKind.VIDEO) 1f else 0.8f
+        var h = bound
+        var w = h * aspect / compAspect()
+        if (w > bound) {
+            w = bound
+            h = w * compAspect() / aspect
+        }
+        val n = layers.count { it.kind == kind } + 1
+        val fallback = getString(
+            when (kind) {
+                LayerKind.VIDEO -> R.string.kind_video
+                LayerKind.IMAGE -> R.string.kind_image
+                else -> R.string.kind_audio
+            }
+        ) + " $n"
+        addLayer(
+            ShapeLayer(
+                id = id,
+                type = ShapeType.SQUARE,
+                name = (fileName ?: fallback).take(24),
+                x = (1f - w) / 2f,
+                y = (1f - h) / 2f,
+                w = w,
+                h = h,
+                color = when (kind) {
+                    LayerKind.VIDEO -> 0xFF42A5F5.toInt()
+                    LayerKind.IMAGE -> 0xFFFFA726.toInt()
+                    else -> 0xFFAB47BC.toInt()
+                },
+                start = startAt,
+                duration = if (dur > 0f) dur else project.layerSeconds.toFloat().coerceAtLeast(1f),
+                kind = kind,
+                uri = uri.toString()
+            )
+        )
+    }
+
+    /** Diálogo de texto: cria uma camada de texto ou edita a existente. */
+    private fun promptText(edit: ShapeLayer?) {
+        addPanel.close()
+        val input = EditText(this).apply {
+            setText(edit?.text ?: "")
+            setSelection(text.length)
+            hint = getString(R.string.text_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            maxLines = 4
+        }
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val box = FrameLayout(this).apply {
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (edit == null) R.string.add_text else R.string.edit_text)
+            .setView(box)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.ok) { _, _ ->
+                val txt = input.text.toString().trim()
+                if (txt.isNotEmpty()) {
+                    if (edit == null) addText(txt) else applyText(edit, txt)
+                }
+            }
+            .show()
+    }
+
+    private fun addText(txt: String) {
+        val id = UUID.randomUUID().toString()
+        val src = TextSource(id)
+        src.render(txt, TEXT_COLOR)
+        hub.put(id, src)
+        val h = 0.18f
+        var w = h * src.aspect / compAspect()
+        var hh = h
+        if (w > 0.9f) {
+            w = 0.9f
+            hh = w * compAspect() / src.aspect
+        }
+        addLayer(
+            ShapeLayer(
+                id = id,
+                type = ShapeType.SQUARE,
+                name = txt.lineSequence().first().take(18),
+                x = (1f - w) / 2f,
+                y = (1f - hh) / 2f,
+                w = w,
+                h = hh,
+                color = TEXT_COLOR,
+                start = time,
+                duration = project.layerSeconds.toFloat().coerceAtLeast(1f),
+                kind = LayerKind.TEXT,
+                text = txt
+            )
+        )
+    }
+
+    private fun applyText(l: ShapeLayer, txt: String) {
+        l.text = txt
+        l.name = txt.lineSequence().first().take(18)
+        hub.get(l)
+        hub.refreshText(l)
+        val a = hub.textAspect(l)
+        val c = l.x + l.w / 2f
+        l.w = (l.h * a / compAspect()).coerceIn(0.02f, 4f)
+        l.x = c - l.w / 2f
+        binding.edtShapeName.setText(l.name)
+        commit()
+        refreshClips()
+        pushFrame()
+    }
+
+    // ---- Timeline: zoom, setas de recorte e segurar-e-arrastar ----
+
+    /** Escala das linhas da timeline (pinça na vertical): menor = cabem mais objetos na tela. */
+    private var rowScale = 1f
+
+    private fun zoomRows(factor: Float) {
+        val ns = (rowScale * factor).coerceIn(0.4f, 1.6f)
+        if (ns == rowScale) return
+        rowScale = ns
+        for (i in 0 until binding.clipList.childCount) styleRow(binding.clipList.getChildAt(i))
+    }
+
+    /** Aplica [rowScale] a uma linha: altura, espaço, ícones e texto. */
+    private fun styleRow(row: View) {
+        val d = resources.displayMetrics.density
+        val sc = rowScale
+        (row.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+            lp.height = (32f * d * sc).toInt()
+            lp.bottomMargin = (5f * d * sc).toInt().coerceAtLeast((2f * d).toInt())
+            row.layoutParams = lp
+        }
+        row.findViewById<ClipBarView>(R.id.txtClipName)
+            ?.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, (15f * sc).coerceAtLeast(8f))
+        row.findViewById<LinearLayout>(R.id.clipPill)?.let { pill ->
+            (pill.getChildAt(0) as? View)?.layoutParams = LinearLayout.LayoutParams(
+                (20f * d * sc).toInt(), (20f * d * sc).toInt()
+            )
+        }
+        row.findViewById<View>(R.id.viewClipColor)?.let { v ->
+            v.layoutParams = (v.layoutParams as LinearLayout.LayoutParams).apply {
+                width = (19f * d * sc).toInt()
+                height = (19f * d * sc).toInt()
+                marginStart = (7f * d * sc).toInt()
+            }
+        }
+    }
+
+    /** Pinça: aproxima ou afasta a timeline (só redimensiona as barras, sem recriar). */
+    private fun zoomTimeline(factor: Float) {
+        val d = resources.displayMetrics.density
+        val now = binding.ruler.pixelsPerSecond
+        val pps = (now * factor).coerceIn(6f * d, 1500f * d)
+        if (pps == now) return
+        binding.ruler.pixelsPerSecond = pps
+        binding.ruler.invalidate()
+        val minW = (24 * d).toInt()
+        clipBars.forEach { (layer, bar) ->
+            bar.layoutParams = bar.layoutParams.apply {
+                width = (layer.duration * pps).toInt().coerceAtLeast(minW)
+            }
+        }
+        updateClipOffsets()
+    }
+
+    /** Seta da esquerda recorta/estende o início; a da direita, o fim. [dxPx] vem da tela. */
+    private fun trimByHandle(l: ShapeLayer, bar: View, left: Boolean, dxPx: Float) {
+        val pps = binding.ruler.pixelsPerSecond
+        var dt = dxPx / pps
+        val minDur = 0.1f
+        val isMedia = l.kind == LayerKind.VIDEO || l.kind == LayerKind.AUDIO
+        if (left) {
+            dt = dt.coerceAtLeast(-l.start)
+            if (isMedia) dt = dt.coerceAtLeast(-l.srcStart / l.speed)
+            dt = dt.coerceAtMost(l.duration - minDur)
+            if (dt == 0f) return
+            if (isMedia) l.srcStart += dt * l.speed
+            l.shiftKeyframes(dt)
+            l.start += dt
+            l.duration -= dt
+        } else {
+            val nd = (l.duration + dt).coerceAtLeast(minDur)
+            if (nd == l.duration) return
+            l.duration = nd
+        }
+        val minW = (24 * resources.displayMetrics.density).toInt()
+        bar.layoutParams = bar.layoutParams.apply { width = (l.duration * pps).toInt().coerceAtLeast(minW) }
+        updateClipOffsets()
+        pushFrame()
+    }
+
+    private var moveOrigStart = 0f
+    private var moveCumDx = 0f
+    private var moveRowH = 0
+
+    /** Início original de cada clipe do grupo (seleção múltipla) quando o arrasto começou. */
+    private val moveGroup = LinkedHashMap<String, Float>()
+
+    private fun beginClipMove(l: ShapeLayer, bar: View) {
+        moveGroup.clear()
+        if (l.id in multi) {
+            layers.forEach { if (it.id in multi || it.groupId in multi) moveGroup[it.id] = it.start }
+        }
+        moveOrigStart = l.start
+        moveCumDx = 0f
+        moveRowH = ((bar.parent as? View)?.height ?: bar.height).coerceAtLeast(1)
+        bar.translationZ = 8f * resources.displayMetrics.density
+    }
+
+    /** Move o clipe no tempo (com ímã na agulha, no zero e nas pontas dos outros clipes). */
+    private fun moveClipLive(l: ShapeLayer, bar: View, dx: Float, totalDy: Float) {
+        val pps = binding.ruler.pixelsPerSecond
+        moveCumDx += dx
+        var ns = (moveOrigStart + moveCumDx / pps).coerceAtLeast(0f)
+        val snapPx = 10f * resources.displayMetrics.density
+        val points = mutableListOf(0f, time)
+        marks.forEach { points.add(it.t) }
+        scopeLayers().forEach { o ->
+            if (o.id != l.id && o.id !in moveGroup) { points.add(o.start); points.add(o.start + o.duration) }
+        }
+        var best = snapPx
+        var snapped = ns
+        for (c in points) {
+            val dl = kotlin.math.abs(ns - c) * pps
+            if (dl < best) { best = dl; snapped = c }
+            val dr = kotlin.math.abs(ns + l.duration - c) * pps
+            if (dr < best) { best = dr; snapped = c - l.duration }
+        }
+        if (moveGroup.isNotEmpty()) {
+            // todos os clipes marcados andam juntos, com o mesmo deslocamento (nenhum passa do zero)
+            val delta = (snapped - moveOrigStart).coerceAtLeast(-moveGroup.values.min())
+            layers.forEach { o -> moveGroup[o.id]?.let { o.start = it + delta } }
+            bar.translationY = 0f
+        } else {
+            val before = l.start
+            l.start = snapped.coerceAtLeast(0f)
+            if (l.kind == LayerKind.GROUP) {
+                val dt = l.start - before
+                layers.forEach { if (it.groupId == l.id) it.start = (it.start + dt).coerceAtLeast(0f) }
+            }
+            bar.translationY = totalDy
+        }
+        updateClipOffsets()
+    }
+
+    /** Soltou: o deslocamento vertical vira troca de linha (e de ordem de desenho). */
+    private fun finishClipMove(l: ShapeLayer, bar: View, totalDy: Float) {
+        if (moveGroup.isNotEmpty()) {
+            // grupo: só muda o tempo; a ordem das linhas fica como está
+            moveGroup.clear()
+            bar.translationY = 0f
+            afterTimelineEdit()
+            return
+        }
+        val scoped = scopeLayers().toMutableList()
+        val n = scoped.size
+        val row = n - 1 - scoped.indexOf(l)
+        val moved = (totalDy / moveRowH).roundToInt()
+        val newRow = (row + moved).coerceIn(0, n - 1)
+        if (newRow != row) {
+            // a nova ordem ocupa os mesmos lugares da lista (membros de grupo ficam onde estão)
+            val ids = scoped.map { it.id }.toSet()
+            val slots = layers.indices.filter { layers[it].id in ids }
+            scoped.remove(l)
+            scoped.add(n - 1 - newRow, l)
+            slots.forEachIndexed { k, idx -> layers[idx] = scoped[k] }
+            binding.composition.layers = scopeLayers()
+        }
+        afterTimelineEdit()
+    }
+
+    // ---- Editar grupo ----
+
+    /** Camadas visíveis agora na timeline e no preview: as do grupo em edição, ou as de fora de grupos. */
+    private fun scopeLayers(): List<ShapeLayer> {
+        val g = editingGroup
+        return if (g != null) layers.filter { it.groupId == g.id } else layers.filter { it.groupId == null }
+    }
+
+    /**
+     * Velocidade do grupo: todos os membros mudam por um mesmo fator, e os começos deles se aproximam ou
+     * se afastam do começo do grupo na mesma proporção (o ritmo interno se mantém). O fator é limitado
+     * para nenhum membro sair de 0,25x a 4x.
+     */
+    private fun setGroupSpeed(g: ShapeLayer, target: Float) {
+        val ms = layers.filter { it.groupId == g.id }
+        var f = target.coerceIn(0.25f, 4f) / g.speed
+        if (ms.isNotEmpty()) {
+            val lo = ms.maxOf { 0.25f / it.speed }
+            val hi = ms.minOf { 4f / it.speed }
+            if (lo <= hi) f = f.coerceIn(lo, hi)
+        }
+        if (kotlin.math.abs(f - 1f) < 0.0001f) return
+        val g0 = g.start
+        g.setSpeed(g.speed * f)
+        ms.forEach { m ->
+            val rel = m.start - g0
+            m.setSpeed(m.speed * f)
+            m.start = g0 + rel / f
+        }
+        g.start = g0
+        updateGroupBounds()
+    }
+
+    /** Cortar o começo de uma camada na posição da agulha (mantém a direita). */
+    private fun trimLayerLeft(l: ShapeLayer) {
+        val delta = time - l.start
+        l.srcStart += delta * l.speed
+        l.shiftKeyframes(delta)
+        l.start = time
+        l.duration -= delta
+    }
+
+    /** Máscara precisa continuar com a forma de cima; se o corte a tirar, não deixa cortar. */
+    private fun maskMissing(g: ShapeLayer, ms: List<ShapeLayer>, keepRight: Boolean?): Boolean {
+        if (g.maskMode <= 0) return false
+        val mk = ms.lastOrNull() ?: return false
+        val eps = 0.001f
+        val ok = when (keepRight) {
+            true -> mk.start + mk.duration > time + eps
+            false -> mk.start < time - eps
+            null -> mk.start < time - eps && mk.start + mk.duration > time + eps
+        }
+        if (!ok) soon(R.string.group_mask_outside)
+        return !ok
+    }
+
+    /** Corta o grupo: [keepRight] true tira o que vem antes da agulha, false tira o que vem depois. */
+    private fun trimGroup(g: ShapeLayer, keepRight: Boolean) {
+        val ms = layers.filter { it.groupId == g.id }
+        if (maskMissing(g, ms, keepRight)) return
+        val eps = 0.001f
+        val oldStart = g.start
+        for (m in ms) {
+            val end = m.start + m.duration
+            if (keepRight) {
+                if (end <= time + eps) layers.remove(m) else if (m.start < time) trimLayerLeft(m)
+            } else {
+                if (m.start >= time - eps) layers.remove(m) else if (end > time) m.duration = time - m.start
+            }
+        }
+        updateGroupBounds()
+        if (keepRight) g.shiftKeyframes(g.start - oldStart)
+        binding.composition.layers = scopeLayers()
+        afterTimelineEdit()
+    }
+
+    /** Divide o grupo em dois na agulha: cada membro que a agulha atravessa também é dividido. */
+    private fun splitGroup(g: ShapeLayer) {
+        val ms = layers.filter { it.groupId == g.id }
+        if (maskMissing(g, ms, null)) return
+        val eps = 0.001f
+        val oldStart = g.start
+        val right = g.copy(UUID.randomUUID().toString())
+        right.groupId = null
+        for (m in ms) {
+            val end = m.start + m.duration
+            when {
+                m.start >= time - eps -> m.groupId = right.id
+                end <= time + eps -> {}
+                else -> {
+                    val r = m.copy(UUID.randomUUID().toString())
+                    val d = time - m.start
+                    r.start = time
+                    r.duration = end - time
+                    r.srcStart = m.srcStart + d * m.speed
+                    r.shiftKeyframes(d)
+                    r.groupId = right.id
+                    m.duration = d
+                    layers.add(layers.indexOf(m) + 1, r)
+                }
+            }
+        }
+        layers.add(layers.indexOf(g) + 1, right)
+        updateGroupBounds()
+        right.shiftKeyframes(right.start - oldStart)
+        binding.composition.layers = scopeLayers()
+        afterTimelineEdit()
+    }
+
+    private fun updateGroupBar() {
+        val g = editingGroup
+        binding.groupEditBar.visibility = if (g != null && selected == null) View.VISIBLE else View.GONE
+        binding.groupEditTitle.text = if (g != null) getString(R.string.group_edit_title, g.name) else ""
+        updateBack()
+    }
+
+    /** Abre o grupo numa tela só dele: nada de fora aparece nem pode ser selecionado. */
+    private fun enterGroupEdit(g: ShapeLayer) {
+        pause()
+        props.close()
+        select(null)
+        clearMulti()
+        editingGroup = g
+        binding.composition.layers = scopeLayers()
+        refreshClips()
+        if (!isVisibleAt(g)) setTime(g.start) else setTime(time)
+        updateGroupBar()
+    }
+
+    private fun exitGroupEdit() {
+        val g = editingGroup ?: return
+        select(null)
+        editingGroup = null
+        updateGroupBounds()
+        refreshGroupBase(g)
+        binding.composition.layers = scopeLayers()
+        refreshClips()
+        setTime(time)
+        updateGroupBar()
+        commit()
+        select(g)
+    }
+
+    /** A borda do grupo vale para as formas de dentro. */
+    private fun applyGroupBorder(g: ShapeLayer) {
+        layers.filter { it.groupId == g.id && it.kind != LayerKind.GROUP && it.kind != LayerKind.AUDIO }
+            .forEach { applyStyle(it, g, 2) }
+    }
+
+    /**
+     * Caixa-base do grupo: o retângulo que os membros ocupam. Ao criar, o grupo parte dela; ao editar por
+     * dentro, a base muda e o grupo mantém a escala e o deslocamento que já tinha (se não tiver keyframes).
+     */
+    private fun refreshGroupBase(g: ShapeLayer) {
+        val ms = layers.filter { it.groupId == g.id && it.hasVisual }
+        if (ms.isEmpty()) return
+        val nx = ms.minOf { it.x }
+        val ny = ms.minOf { it.y }
+        val nw = (ms.maxOf { it.x + it.w } - nx).coerceAtLeast(0.01f)
+        val nh = (ms.maxOf { it.y + it.h } - ny).coerceAtLeast(0.01f)
+        val noKeys = g.tracks.all { it.isEmpty() }
+        if (noKeys) {
+            if (g.baseW > 0f && g.baseH > 0f) {
+                val sx = g.w / g.baseW
+                val sy = g.h / g.baseH
+                val dcx = (g.x + g.w / 2f) - (g.baseX + g.baseW / 2f)
+                val dcy = (g.y + g.h / 2f) - (g.baseY + g.baseH / 2f)
+                g.w = nw * sx
+                g.h = nh * sy
+                g.x = nx + nw / 2f + dcx - g.w / 2f
+                g.y = ny + nh / 2f + dcy - g.h / 2f
+            } else {
+                g.x = nx
+                g.y = ny
+                g.w = nw
+                g.h = nh
+            }
+        }
+        g.baseX = nx
+        g.baseY = ny
+        g.baseW = nw
+        g.baseH = nh
+    }
+
+    /** Cor e degradê do grupo valem para todos os membros (formas e textos). */
+    private fun applyGroupFill(g: ShapeLayer) {
+        // imagem e vídeo têm preenchimento próprio (fundo atrás da mídia): o do grupo não passa para eles
+        layers.filter { it.groupId == g.id && it.kind != LayerKind.IMAGE && it.kind != LayerKind.VIDEO }.forEach { m ->
+            applyStyle(m, g, 1)
+            if (m.kind == LayerKind.TEXT) hub.refreshText(m)
+        }
+    }
+
+    // ---- Modo seleção: agrupar, máscara, excluir e alinhar ----
+
+    private fun updateSelectionUi() {
+        val on = multi.isNotEmpty()
+        binding.selBar.visibility = if (on && !alignMode) View.VISIBLE else View.GONE
+        binding.alignBar.visibility = if (on && alignMode) View.VISIBLE else View.GONE
+        binding.selCount.text =
+            if (multi.size == 1) getString(R.string.sel_one) else getString(R.string.lm_selected, multi.size)
+        updateBack()
+    }
+
+    private fun enterSelection(layer: ShapeLayer) {
+        select(null)
+        multi.clear()
+        multi.add(layer.id)
+        alignMode = false
+        binding.composition.multiIds = multi.toSet()
+        updateSelectionUi()
+        refreshClips()
+    }
+
+    private fun toggleSelection(layer: ShapeLayer) {
+        if (!multi.add(layer.id)) multi.remove(layer.id)
+        if (multi.isEmpty()) {
+            exitSelection()
+            return
+        }
+        binding.composition.multiIds = multi.toSet()
+        updateSelectionUi()
+        refreshClips()
+    }
+
+    private fun exitSelection() {
+        clearMulti()
+        refreshClips()
+    }
+
+    /** O grupo ocupa do começo do primeiro membro ao fim do último. */
+    private fun updateGroupBounds() {
+        layers.filter { it.kind == LayerKind.GROUP }.forEach { g ->
+            val ms = layers.filter { it.groupId == g.id }
+            if (ms.isEmpty()) return@forEach
+            val s0 = ms.minOf { it.start }
+            val e0 = ms.maxOf { it.start + it.duration }
+            g.start = s0
+            g.duration = (e0 - s0).coerceAtLeast(0.1f)
+        }
+    }
+
+    /**
+     * Ícones 1, 2 e 3 da barra: [mode] 0 só agrupa, 1 a forma de cima recorta (fica o que está dentro),
+     * 2 a forma de cima apaga o que está dentro. Com um grupo selecionado, o ícone 1 desfaz o grupo.
+     */
+    private fun groupSelected(mode: Int) {
+        val sel = layers.filter { it.id in multi }
+        val onlyGroup = sel.singleOrNull()?.takeIf { it.kind == LayerKind.GROUP }
+        if (onlyGroup != null && mode == 0) {
+            layers.filter { it.groupId == onlyGroup.id }.forEach { it.groupId = null }
+            layers.remove(onlyGroup)
+            clearMulti()
+            refreshAfterLayerEdit()
+            Toast.makeText(this, R.string.sel_ungrouped, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val members = sel.filter {
+            it.kind != LayerKind.GROUP && it.kind != LayerKind.AUDIO && it.groupId == null
+        }
+        if (members.size < 2) {
+            Toast.makeText(this, R.string.sel_need_two, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val n = layers.count { it.kind == LayerKind.GROUP && (it.maskMode > 0) == (mode > 0) } + 1
+        val s0 = members.minOf { it.start }
+        val e0 = members.maxOf { it.start + it.duration }
+        val g = ShapeLayer(
+            id = UUID.randomUUID().toString(),
+            type = ShapeType.SQUARE,
+            name = getString(if (mode > 0) R.string.sel_mask_name else R.string.sel_group_name, n),
+            x = 0f, y = 0f, w = 0f, h = 0f, color = 0,
+            start = s0, duration = e0 - s0, kind = LayerKind.GROUP
+        )
+        g.maskMode = mode
+        members.forEach { it.groupId = g.id }
+        refreshGroupBase(g)
+        // o grupo ocupa o lugar da camada de cima (é a ordem em que desenha)
+        layers.add(layers.indexOf(members.last()) + 1, g)
+        clearMulti()
+        select(null)
+        refreshAfterLayerEdit()
+    }
+
+    private fun deleteMulti() {
+        val targets = menuTargets()
+        if (targets.isEmpty()) return
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.sel_delete_title, targets.size))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.ok) { _, _ ->
+                val ids = HashSet<String>()
+                targets.forEach { t ->
+                    ids.add(t.id)
+                    if (t.kind == LayerKind.GROUP) layers.filter { it.groupId == t.id }.forEach { ids.add(it.id) }
+                }
+                layers.filter { it.id in ids }.forEach { hub.drop(it.id) }
+                clearMulti()
+                select(null)
+                layers.removeAll { it.id in ids }
+                refreshAfterLayerEdit()
+            }
+            .show()
+    }
+
+    /**
+     * Alinhar (0 esquerda, 1 centro H, 2 direita, 3 topo, 4 centro V, 5 base) e distribuir (6 H, 7 V).
+     * Uma camada alinha na tela inteira; várias alinham no retângulo que envolve a seleção.
+     */
+    private fun alignSelected(op: Int) {
+        val ts = menuTargets().filter { it.kind != LayerKind.AUDIO }
+        if (ts.isEmpty()) return
+        val single = ts.size == 1
+        val l0 = if (single) 0f else ts.minOf { it.x }
+        val r0 = if (single) 1f else ts.maxOf { it.x + it.w }
+        val t0 = if (single) 0f else ts.minOf { it.y }
+        val b0 = if (single) 1f else ts.maxOf { it.y + it.h }
+        when (op) {
+            0 -> ts.forEach { it.x = l0 }
+            1 -> ts.forEach { it.x = (l0 + r0) / 2f - it.w / 2f }
+            2 -> ts.forEach { it.x = r0 - it.w }
+            3 -> ts.forEach { it.y = t0 }
+            4 -> ts.forEach { it.y = (t0 + b0) / 2f - it.h / 2f }
+            5 -> ts.forEach { it.y = b0 - it.h }
+            6, 7 -> {
+                if (ts.size < 3) {
+                    Toast.makeText(this, R.string.al_need_three, Toast.LENGTH_SHORT).show()
+                    return
+                }
+                if (op == 6) {
+                    val sorted = ts.sortedBy { it.x }
+                    val gap = (r0 - l0 - sorted.sumOf { it.w.toDouble() }.toFloat()) / (sorted.size - 1)
+                    var cur = l0
+                    sorted.forEach { it.x = cur; cur += it.w + gap }
+                } else {
+                    val sorted = ts.sortedBy { it.y }
+                    val gap = (b0 - t0 - sorted.sumOf { it.h.toDouble() }.toFloat()) / (sorted.size - 1)
+                    var cur = t0
+                    sorted.forEach { it.y = cur; cur += it.h + gap }
+                }
+            }
+        }
+        // camadas animadas gravam o novo valor no instante atual
+        ts.forEach { it.captureChanged(time) }
+        refreshAfterLayerEdit()
+    }
+
+    // ---- Menu de camadas (quadrado com +) ----
+
+    private fun menuTargets(): List<ShapeLayer> =
+        if (multi.isNotEmpty()) layers.filter { it.id in multi } else listOfNotNull(selected)
+
+    /** Quantas camadas "de cima" o colar traz (os membros de um grupo vão dentro do grupo). */
+    private fun pasteCount() = copiedLayers.count { l -> copiedLayers.none { it.id == l.groupId } }
+
+    private fun noun(n: Int) = getString(if (n <= 1) R.string.lm_layer_one else R.string.lm_layer_many)
+
+    private fun showLayerMenu(anchor: View) {
+        val t = menuTargets()
+        val n = t.size
+        val src = copiedStyle ?: copiedLayers.firstOrNull()
+        val items = mutableListOf<LmItem>()
+        items += LmItem(
+            R.drawable.ic_lm_selectall, getString(R.string.lm_select_all), layers.isNotEmpty(),
+            onClick = { selectAllLayers() }
+        )
+        items += LmItem(
+            R.drawable.ic_lm_dup, getString(R.string.lm_duplicate, n, noun(n)), n > 0,
+            onClick = { duplicateLayers(t) }
+        )
+        items += LmItem(
+            R.drawable.ic_lm_preset, getString(R.string.lm_save_preset), n > 0,
+            onClick = { saveLayersPreset(t) }
+        )
+        items += LmItem(
+            R.drawable.ic_lm_copy, getString(R.string.lm_copy, n, noun(n)), n > 0,
+            sub = listOf(
+                getString(R.string.lm_copy_layers) to { copyLayers(t) },
+                getString(R.string.lm_copy_style) to { copyStyle(t) },
+                getString(R.string.lm_copy_motion) to { copyMotion(t) }
+            )
+        )
+        items += LmItem(
+            R.drawable.ic_lm_paste,
+            getString(R.string.lm_paste, pasteCount(), noun(pasteCount())),
+            copiedLayers.isNotEmpty(),
+            onClick = { insertCopies(copiedLayers) }
+        )
+        items += LmItem(
+            R.drawable.ic_lm_paste_style, getString(R.string.lm_paste_style), src != null && n > 0,
+            sub = if (src == null) null else listOf(
+                getString(R.string.lm_style_all) to { pasteStyle(t, src, 0) },
+                getString(R.string.lm_style_color) to { pasteStyle(t, src, 1) },
+                getString(R.string.lm_style_border) to { pasteStyle(t, src, 2) },
+                getString(R.string.lm_style_fx) to { pasteStyle(t, src, 3) },
+                getString(R.string.lm_style_opacity) to { pasteStyle(t, src, 4) },
+                getString(R.string.lm_style_motion) to { pasteStyle(t, src, 5) }
+            )
+        )
+        // movimentos podem vir de "Copiar movimentos" ou de qualquer camada/estilo já copiado
+        val motionSrc = copiedMotion ?: src
+        items += LmItem(
+            R.drawable.ic_tool_transform, getString(R.string.lm_paste_motion),
+            motionSrc != null && n > 0,
+            onClick = { motionSrc?.let { pasteMotion(t, it) } }
+        )
+        val presets = loadPresets()
+        if (presets.isNotEmpty()) {
+            items += LmItem(
+                R.drawable.ic_lm_preset, getString(R.string.lm_presets), true,
+                sub = presets.map { (name, arr) ->
+                    name to { insertCopies(ProjectStore.layersFromJson(arr)) }
+                }
+            )
+        }
+        LayerMenuPopup(this).show(anchor, items)
+    }
+
+    private fun refreshAfterLayerEdit() {
+        binding.composition.layers = scopeLayers()
+        refreshClips()
+        setTime(time)
+        commit()
+    }
+
+    private fun clearMulti() {
+        multi.clear()
+        alignMode = false
+        binding.composition.multiIds = emptySet()
+        updateSelectionUi()
+    }
+
+    private fun selectAllLayers() {
+        multi.clear()
+        scopeLayers().forEach { multi.add(it.id) }
+        binding.composition.multiIds = multi.toSet()
+        updateSelectionUi()
+        refreshClips()
+        Toast.makeText(this, getString(R.string.lm_selected, multi.size), Toast.LENGTH_SHORT).show()
+    }
+
+    /** As camadas alvo na ordem da timeline; cada grupo leva os membros dele junto. */
+    private fun withMembers(targets: List<ShapeLayer>): List<ShapeLayer> {
+        val ids = HashSet<String>()
+        targets.forEach { t ->
+            ids.add(t.id)
+            if (t.kind == LayerKind.GROUP) layers.filter { it.groupId == t.id }.forEach { ids.add(it.id) }
+        }
+        return layers.filter { it.id in ids }
+    }
+
+    /**
+     * Cópias novas de [src] (já com os membros dos grupos). Membros copiados junto com o grupo seguem o grupo
+     * NOVO e não se mexem (o grupo é que sai do lugar); o resto anda um pouquinho para aparecer. Um membro
+     * copiado sozinho fica no grupo dele se esse grupo ainda existe; senão vira camada solta.
+     */
+    private fun cloneAll(src: List<ShapeLayer>, shift: Float, nudge: Boolean = true): List<ShapeLayer> {
+        val idMap = src.associate { it.id to UUID.randomUUID().toString() }
+        return src.map { s ->
+            val c = s.copy(idMap.getValue(s.id))
+            c.start = (s.start + shift).coerceAtLeast(0f)
+            val g = s.groupId
+            when {
+                g != null && idMap.containsKey(g) -> c.groupId = idMap[g]
+                else -> {
+                    c.groupId = if (g != null && layers.any { it.id == g }) g else null
+                    if (nudge) {
+                        c.x = (c.x + 0.03f).coerceAtMost(0.9f)
+                        c.y = (c.y + 0.03f).coerceAtMost(0.9f)
+                    }
+                }
+            }
+            c
+        }
+    }
+
+    private fun duplicateLayers(targets: List<ShapeLayer>) {
+        if (targets.isEmpty()) return
+        val src = withMembers(targets)
+        val clones = cloneAll(src, 0f)
+        // o bloco novo entra logo depois do último original, na mesma ordem (membros antes do grupo)
+        layers.addAll(layers.indexOf(src.last()) + 1, clones)
+        clearMulti()
+        binding.composition.layers = scopeLayers()
+        select(clones.lastOrNull { it.groupId == null } ?: clones.last())
+        refreshAfterLayerEdit()
+    }
+
+    private fun copyLayers(targets: List<ShapeLayer>) {
+        copiedLayers = withMembers(targets).map { it.copy(it.id) }
+        copiedStyle = null
+        Toast.makeText(this, getString(R.string.lm_copied, targets.size), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun copyStyle(targets: List<ShapeLayer>) {
+        val first = layers.firstOrNull { l -> targets.any { it.id == l.id } } ?: return
+        copiedStyle = first.copy(first.id)
+        Toast.makeText(this, R.string.lm_style_copied, Toast.LENGTH_SHORT).show()
+    }
+
+    /** Salas de movimento: posição, escala, rotação e inclinação (os keyframes de cada uma). */
+    private val motionTracks = listOf(Track.MOVE, Track.SCALE, Track.ROTATE, Track.SKEW)
+
+    private fun hasMotion(l: ShapeLayer) = motionTracks.any { l.keys(it).isNotEmpty() }
+
+    private fun copyMotion(targets: List<ShapeLayer>) {
+        val first = layers.firstOrNull { l -> targets.any { it.id == l.id } } ?: return
+        if (!hasMotion(first)) {
+            Toast.makeText(this, R.string.lm_no_motion, Toast.LENGTH_SHORT).show()
+            return
+        }
+        copiedMotion = first.copy(first.id)
+        Toast.makeText(this, R.string.lm_motion_copied, Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * Cola o movimento de [s] em [t] de forma RELATIVA: os keyframes guardam valores absolutos (posição, tamanho,
+     * ângulo da camada de origem), então copiá-los direto jogava a camada de destino para o lugar da outra e
+     * deformava o tamanho. Aqui só a VARIAÇÃO entra: deslocamento do centro, proporção do tamanho (x e y
+     * separados), e diferença de ângulos/inclinação em relação ao primeiro keyframe de cada sala; o ponto de
+     * partida é o valor do próprio destino. Os tempos são relativos ao início de cada camada, então valem em
+     * qualquer ponto da timeline. Só as salas que a origem tem são trocadas; as outras do destino ficam.
+     */
+    private fun applyMotion(t: ShapeLayer, s: ShapeLayer) {
+        if (t.kind == LayerKind.AUDIO) return
+        // ponto de partida do destino: o 1º keyframe da sala dele (se já animava) ou o valor atual
+        val tm = t.keys(Track.MOVE).firstOrNull()
+        val ts = t.keys(Track.SCALE).firstOrNull()
+        val tr = t.keys(Track.ROTATE).firstOrNull()
+        val tk = t.keys(Track.SKEW).firstOrNull()
+        val baseCx = tm?.let { it.x + it.w / 2f } ?: (t.x + t.w / 2f)
+        val baseCy = tm?.let { it.y + it.h / 2f } ?: (t.y + t.h / 2f)
+        val baseZ = tm?.z ?: t.z
+        val baseW = ts?.w ?: t.w
+        val baseH = ts?.h ?: t.h
+        val baseRot = tr?.rotation ?: t.rotation
+        val baseRotX = tr?.rotX ?: t.rotX
+        val baseRotY = tr?.rotY ?: t.rotY
+        val baseBend = tr?.bend ?: t.bend
+        val baseSkX = tk?.skewX ?: t.skewX
+        val baseSkY = tk?.skewY ?: t.skewY
+
+        // os campos que a sala não usa ficam com o valor atual do destino
+        fun frame(
+            k: Keyframe,
+            x: Float = t.x, y: Float = t.y, w: Float = t.w, h: Float = t.h,
+            rotation: Float = t.rotation, z: Float = t.z, rotX: Float = t.rotX, rotY: Float = t.rotY,
+            skewX: Float = t.skewX, skewY: Float = t.skewY, bend: Float = t.bend
+        ) = Keyframe(
+            k.t, x, y, w, h, rotation, t.opacity, z, rotX, rotY, skewX, skewY, k.curve.copyOf(), bend
+        )
+
+        val sm = s.keys(Track.MOVE)
+        sm.firstOrNull()?.let { m0 ->
+            val c0x = m0.x + m0.w / 2f
+            val c0y = m0.y + m0.h / 2f
+            val list = t.keys(Track.MOVE)
+            list.clear()
+            sm.forEach { k ->
+                val cx = baseCx + (k.x + k.w / 2f - c0x)
+                val cy = baseCy + (k.y + k.h / 2f - c0y)
+                list.add(frame(k, x = cx - baseW / 2f, y = cy - baseH / 2f, w = baseW, h = baseH, z = baseZ + (k.z - m0.z)))
+            }
+        }
+        val ss = s.keys(Track.SCALE)
+        ss.firstOrNull()?.let { s0 ->
+            val list = t.keys(Track.SCALE)
+            list.clear()
+            ss.forEach { k ->
+                val fx = k.w / s0.w.coerceAtLeast(0.0001f)
+                val fy = k.h / s0.h.coerceAtLeast(0.0001f)
+                list.add(frame(k, w = baseW * fx, h = baseH * fy))
+            }
+        }
+        val sr = s.keys(Track.ROTATE)
+        sr.firstOrNull()?.let { r0 ->
+            val list = t.keys(Track.ROTATE)
+            list.clear()
+            sr.forEach { k ->
+                list.add(
+                    frame(
+                        k,
+                        rotation = baseRot + (k.rotation - r0.rotation),
+                        rotX = baseRotX + (k.rotX - r0.rotX),
+                        rotY = baseRotY + (k.rotY - r0.rotY),
+                        bend = baseBend + (k.bend - r0.bend)
+                    )
+                )
+            }
+        }
+        val sk = s.keys(Track.SKEW)
+        sk.firstOrNull()?.let { k0 ->
+            val list = t.keys(Track.SKEW)
+            list.clear()
+            sk.forEach { k ->
+                list.add(frame(k, skewX = baseSkX + (k.skewX - k0.skewX), skewY = baseSkY + (k.skewY - k0.skewY)))
+            }
+        }
+    }
+
+    private fun pasteMotion(targets: List<ShapeLayer>, src: ShapeLayer) {
+        if (!hasMotion(src)) {
+            // não apaga o movimento de quem recebe só porque a origem não tem nenhum
+            Toast.makeText(this, R.string.lm_no_motion, Toast.LENGTH_SHORT).show()
+            return
+        }
+        targets.forEach { applyMotion(it, src) }
+        refreshAfterLayerEdit()
+        Toast.makeText(this, R.string.lm_motion_pasted, Toast.LENGTH_SHORT).show()
+    }
+
+    /** Cola cópias novas na posição da agulha, no topo, levemente deslocadas; seleciona a última. */
+    private fun insertCopies(src: List<ShapeLayer>) {
+        if (src.isEmpty()) return
+        val shift = time - src.minOf { it.start }
+        // colar: cai exatamente na posição de onde foi copiado (sem deslocar), na agulha
+        val clones = cloneAll(src, shift, nudge = false)
+        layers.addAll(clones)
+        clearMulti()
+        binding.composition.layers = scopeLayers()
+        select(clones.lastOrNull { it.groupId == null } ?: clones.last())
+        refreshAfterLayerEdit()
+    }
+
+    private fun copyKeys(from: ShapeLayer, to: ShapeLayer, t: Track) {
+        val list = to.keys(t)
+        list.clear()
+        from.keys(t).forEach { list.add(it.at(it.t)) }
+    }
+
+    /** what: 0 tudo, 1 cor e preenchimento, 2 borda, 3 efeitos, 4 opacidade, 5 movimentos. */
+    private fun applyStyle(t: ShapeLayer, s: ShapeLayer, what: Int) {
+        if ((what == 0 || what == 1) &&
+            (t.kind == LayerKind.SHAPE || t.kind == LayerKind.TEXT || t.kind == LayerKind.IMAGE || t.kind == LayerKind.VIDEO)
+        ) {
+            t.color = s.color
+            t.fillMode = s.fillMode
+            t.gradColor = s.gradColor
+            t.gradAngle = s.gradAngle
+            t.gradRadial = s.gradRadial
+            t.fillUri = s.fillUri
+            t.fillFit = s.fillFit
+            t.fillAlpha = s.fillAlpha
+            copyKeys(s, t, Track.COLOR)
+        }
+        if (what == 0 || what == 2) {
+            t.borderColor = s.borderColor
+            t.borderWidth = s.borderWidth
+        }
+        if (what == 0 || what == 3) {
+            for (i in s.fx.indices) if (i < t.fx.size) t.fx[i] = s.fx[i]
+        }
+        if (what == 0 || what == 4) {
+            t.opacity = s.opacity
+            copyKeys(s, t, Track.OPACITY)
+        }
+        if (what == 5 || (what == 0 && hasMotion(s))) applyMotion(t, s)
+    }
+
+    private fun pasteStyle(targets: List<ShapeLayer>, src: ShapeLayer, what: Int) {
+        if (what == 5) {
+            pasteMotion(targets, src)
+            return
+        }
+        targets.forEach { applyStyle(it, src, what) }
+        refreshAfterLayerEdit()
+        Toast.makeText(this, R.string.lm_style_pasted, Toast.LENGTH_SHORT).show()
+    }
+
+    // presets: camadas guardadas no aparelho para inserir em qualquer projeto
+
+    private fun loadPresets(): List<Pair<String, org.json.JSONArray>> {
+        val raw = getSharedPreferences("movemotion_presets", MODE_PRIVATE).getString("list", null)
+            ?: return emptyList()
+        return try {
+            val a = org.json.JSONArray(raw)
+            (0 until a.length()).map {
+                val o = a.getJSONObject(it)
+                o.getString("name") to o.getJSONArray("layers")
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveLayersPreset(targets: List<ShapeLayer>) {
+        val ordered = withMembers(targets)
+        if (ordered.isEmpty()) return
+        val tops = targets.size
+        val name = if (tops == 1) targets[0].name else "${targets[0].name} +${tops - 1}"
+        val all = org.json.JSONArray()
+        loadPresets().takeLast(19).forEach { (n, arr) ->
+            all.put(org.json.JSONObject().put("name", n).put("layers", arr))
+        }
+        all.put(org.json.JSONObject().put("name", name).put("layers", ProjectStore.layersToJson(ordered)))
+        getSharedPreferences("movemotion_presets", MODE_PRIVATE).edit()
+            .putString("list", all.toString()).apply()
+        Toast.makeText(this, getString(R.string.lm_preset_saved, name), Toast.LENGTH_SHORT).show()
+    }
+
+    // ---- Menu da camada, qualidade do preview, ajuste da timeline ----
+
+    private fun showMore(anchor: View) {
+        val l = selected ?: return
+        val pm = PopupMenu(this, anchor)
+        pm.menu.add(0, 1, 0, R.string.more_duplicate)
+        pm.menu.add(0, 2, 1, R.string.more_front)
+        pm.menu.add(0, 3, 2, R.string.more_back)
+        if (l.kind == LayerKind.AUDIO) pm.menu.add(0, 4, 3, R.string.beat_maker)
+        if (l.kind != LayerKind.AUDIO) pm.menu.add(0, 5, 4, R.string.more_center)
+        if (l.kind == LayerKind.SHAPE || l.kind == LayerKind.IMAGE || l.kind == LayerKind.VIDEO) {
+            pm.menu.add(0, 6, 5, R.string.more_fill)
+        }
+        if (l.groupId == null && l.kind != LayerKind.AUDIO && l.kind != LayerKind.GROUP) {
+            pm.menu.add(0, 7, 6, R.string.more_mask)
+        }
+        pm.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                5 -> {
+                    centerLayer(l)
+                    return@setOnMenuItemClickListener true
+                }
+                6 -> {
+                    fillScreen(l)
+                    return@setOnMenuItemClickListener true
+                }
+                7 -> {
+                    pickMaskShape(anchor, l)
+                    return@setOnMenuItemClickListener true
+                }
+                1 -> duplicateLayers(listOf(l)) // grupo leva os membros junto
+                2 -> {
+                    layers.remove(l)
+                    layers.add(l)
+                }
+                3 -> {
+                    layers.remove(l)
+                    layers.add(0, l)
+                }
+                4 -> {
+                    openBeatMaker(l)
+                    return@setOnMenuItemClickListener true
+                }
+            }
+            binding.composition.layers = scopeLayers()
+            refreshClips()
+            setTime(time)
+            commit()
+            true
+        }
+        pm.show()
+    }
+
+    /** Põe a camada no centro da tela (mantém o tamanho). */
+    private fun centerLayer(l: ShapeLayer) {
+        // não mexe em keyframes: com Movimento animado, a posição continua sendo a da animação
+        if (l.keys(Track.MOVE).isNotEmpty()) {
+            Toast.makeText(this, R.string.more_keys_kept, Toast.LENGTH_SHORT).show()
+            return
+        }
+        l.x = (1f - l.w) / 2f
+        l.y = (1f - l.h) / 2f
+        refreshAfterLayerEdit()
+    }
+
+    /** Cobre a tela inteira. Foto e vídeo mantêm a proporção (cortam o que sobra); formas esticam. */
+    private fun fillScreen(l: ShapeLayer) {
+        var w = 1f
+        var h = 1f
+        val bmp = if (l.kind == LayerKind.IMAGE || l.kind == LayerKind.VIDEO) hub.get(l)?.bitmap else null
+        if (bmp != null && bmp.width > 0 && bmp.height > 0 && project.height > 0) {
+            val comp = project.width.toFloat() / project.height
+            val src = bmp.width.toFloat() / bmp.height
+            if (src >= comp) w = src / comp else h = comp / src
+        }
+        // Os keyframes nunca são alterados: só mexe nas partes SEM animação (Escala, Movimento, Rotação)
+        val keyedScale = l.keys(Track.SCALE).isNotEmpty()
+        val keyedMove = l.keys(Track.MOVE).isNotEmpty()
+        val keyedRotate = l.keys(Track.ROTATE).isNotEmpty()
+        if (keyedScale && keyedMove && keyedRotate) {
+            Toast.makeText(this, R.string.more_keys_kept, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!keyedScale) {
+            l.w = w
+            l.h = h
+        }
+        if (!keyedMove) {
+            l.x = (1f - l.w) / 2f
+            l.y = (1f - l.h) / 2f
+        }
+        if (!keyedRotate) l.rotation = 0f
+        if (keyedScale || keyedMove || keyedRotate) {
+            Toast.makeText(this, R.string.more_keys_kept, Toast.LENGTH_SHORT).show()
+        }
+        refreshAfterLayerEdit()
+    }
+
+    /**
+     * Máscara de recorte: escolhe o objeto que serve de molde; [l] fica só dentro da forma dele.
+     * Usa o grupo com máscara que já existe (a camada de cima é o molde).
+     */
+    private fun pickMaskShape(anchor: View, l: ShapeLayer) {
+        val cands = scopeLayers().filter {
+            it.id != l.id && it.groupId == null && it.kind != LayerKind.GROUP &&
+                it.kind != LayerKind.AUDIO && !it.hidden
+        }.asReversed()
+        if (cands.isEmpty()) {
+            Toast.makeText(this, R.string.more_mask_need_other, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pm = PopupMenu(this, anchor)
+        pm.menu.add(0, 1000, -1, R.string.more_mask_into).isEnabled = false
+        cands.forEachIndexed { i, c -> pm.menu.add(0, i, i, c.name) }
+        pm.setOnMenuItemClickListener { item ->
+            val other = cands.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener true
+            // o molde precisa ficar acima do objeto recortado
+            if (layers.indexOf(other) < layers.indexOf(l)) {
+                layers.remove(other)
+                layers.add(layers.indexOf(l) + 1, other)
+            }
+            multi.clear()
+            multi.add(l.id)
+            multi.add(other.id)
+            groupSelected(1)
+            true
+        }
+        pm.show()
+    }
+
+    // ---- Marcações e Beat Maker ----
+
+    private fun refreshMarks() {
+        _binding?.markOverlay?.marks = marks.toList()
+    }
+
+    /** Toque no tempo (timecode): cria uma marca na agulha; se já há uma ali, remove. */
+    private fun toggleMarkAtPlayhead() {
+        val tol = maxOf(0.03f, 8f * resources.displayMetrics.density / binding.ruler.pixelsPerSecond)
+        val near = marks.indexOfFirst { kotlin.math.abs(it.t - time) <= tol }
+        if (near >= 0) {
+            marks.removeAt(near)
+            Toast.makeText(this, R.string.mark_removed, Toast.LENGTH_SHORT).show()
+        } else {
+            marks.add(Mark(time, Marks.DEFAULT))
+            marks.sortBy { it.t }
+            Toast.makeText(this, R.string.mark_added, Toast.LENGTH_SHORT).show()
+        }
+        refreshMarks()
+        commit()
+    }
+
+    /** Toque numa bandeira da régua leva a agulha até a marca. */
+    private fun onRulerTap(x: Float, y: Float) {
+        if (marks.isEmpty()) return
+        val d = resources.displayMetrics.density
+        val pps = binding.ruler.pixelsPerSecond
+        val cx = binding.ruler.width / 2f
+        var best: Mark? = null
+        var bestDist = 22f * d
+        for (m in marks) {
+            val mx = cx + (m.t - time) * pps
+            // a bandeira se estende para a direita da linha
+            val dist = if (x >= mx - 6f * d && x <= mx + 56f * d) 0f else kotlin.math.abs(x - mx)
+            if (dist < bestDist) { bestDist = dist; best = m }
+        }
+        best?.let {
+            pause()
+            setTime(it.t)
+        }
+    }
+
+    private fun showMarksMenu(anchor: View) {
+        val pm = PopupMenu(this, anchor)
+        pm.menu.add(0, 1, 0, R.string.mark_prev)
+        pm.menu.add(0, 2, 1, R.string.mark_next)
+        pm.menu.add(0, 3, 2, R.string.mark_clear_beats)
+        pm.menu.add(0, 4, 3, R.string.mark_clear_all)
+        pm.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1, 2 -> {
+                    val eps = 0.005f
+                    val target = if (item.itemId == 1) marks.lastOrNull { it.t < time - eps }
+                    else marks.firstOrNull { it.t > time + eps }
+                    if (target == null) soon(R.string.mark_none) else {
+                        pause()
+                        setTime(target.t)
+                    }
+                }
+                3 -> if (marks.removeAll { it.beat }) { refreshMarks(); commit() }
+                4 -> if (marks.isNotEmpty()) { marks.clear(); refreshMarks(); commit() }
+            }
+            true
+        }
+        pm.show()
+    }
+
+    private fun openBeatMaker(l: ShapeLayer) {
+        if (l.uri == null) {
+            Toast.makeText(this, R.string.beat_error, Toast.LENGTH_SHORT).show()
+            return
+        }
+        // ainda não existe um trecho Início/Fim de preview: a opção aparece desabilitada
+        BeatMakerDialog.show(this, hasRange = false) { p -> runBeatMaker(l, p) }
+    }
+
+    private fun runBeatMaker(l: ShapeLayer, p: BeatParams) {
+        val uri = Uri.parse(l.uri ?: return)
+        val from = l.srcStart
+        val to = l.srcStart + l.duration * l.speed
+        val cancel = java.util.concurrent.atomic.AtomicBoolean(false)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, pad)
+            addView(android.widget.ProgressBar(this@ProjectActivity))
+            addView(TextView(this@ProjectActivity).apply {
+                setText(R.string.beat_analyzing)
+                setPadding(pad, 0, 0, 0)
+            })
+        }
+        val wait = AlertDialog.Builder(this)
+            .setView(box)
+            .setNegativeButton(R.string.beat_cancel) { _, _ -> cancel.set(true) }
+            .setCancelable(false)
+            .create()
+        wait.show()
+        val app = applicationContext
+        Thread {
+            val res = try {
+                BeatDetector.detect(app, uri, from, to, p.band, p.sensitivity, p.minIntervalMs) { cancel.get() }
+            } catch (e: Exception) {
+                null
+            }
+            runOnUiThread {
+                try { wait.dismiss() } catch (e: Exception) { }
+                if (cancel.get() || isFinishing || _binding == null) return@runOnUiThread
+                if (res == null) {
+                    Toast.makeText(this, R.string.beat_error, Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                // tempo da fonte -> tempo da timeline (considera início, corte e velocidade)
+                val times = res.map { l.start + (it - l.srcStart) / l.speed }
+                    .filter { it >= l.start - 0.001f && it <= l.start + l.duration + 0.001f }
+                if (p.clearPrevious) marks.removeAll { it.beat }
+                if (times.isEmpty()) {
+                    refreshMarks()
+                    commit()
+                    Toast.makeText(this, R.string.beat_none, Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                times.forEach { marks.add(Mark(it, p.color, true)) }
+                marks.sortBy { it.t }
+                refreshMarks()
+                commit()
+                Toast.makeText(this, getString(R.string.beat_done, times.size), Toast.LENGTH_SHORT).show()
+            }
+        }.start()
+    }
+
+    /** Menu da resolução do preview (o botão FULL): 1080p, 720p... 144p ou FULL. */
+    private fun showPreviewResolutionMenu(anchor: View) {
+        val options = intArrayOf(0, 1080, 720, 480, 360, 240, 144)
+        val pm = PopupMenu(this, anchor)
+        options.forEachIndexed { i, p ->
+            pm.menu.add(0, i, i, if (p == 0) getString(R.string.quality_full) else "${p}p").apply {
+                isCheckable = true
+                isChecked = p == previewP
+            }
+        }
+        pm.menu.setGroupCheckable(0, true, true)
+        pm.setOnMenuItemClickListener { item ->
+            applyPreviewResolution(options[item.itemId])
+            true
+        }
+        pm.show()
+    }
+
+    /**
+     * Resolução SÓ do preview: o player desenha num quadro menor (lado menor = [p] px) e a tela o estica.
+     * Não muda o projeto, o tamanho das mídias nem a exportação. Os vídeos do preview também são
+     * decodificados menores, na mesma proporção.
+     */
+    private fun applyPreviewResolution(p: Int, save: Boolean = true) {
+        previewP = p
+        val shortSide = minOf(project.width, project.height).coerceAtLeast(1)
+        val longSide = maxOf(project.width, project.height).coerceAtLeast(1)
+        userSide = if (p <= 0) 1920 else minOf(1920, Math.round(p.toFloat() * longSide / shortSide).coerceAtLeast(64))
+        hub.previewSide = quality.side(userSide)
+        binding.player.setPreviewResolution(p)
+        binding.btnFull.text = if (p <= 0) getString(R.string.quality_full) else "${p}p"
+        if (save) {
+            getSharedPreferences("movemotion_prefs", MODE_PRIVATE).edit().putInt("preview_p", p).apply()
+            setTime(time)
+        }
+    }
+
+    /** Ajusta o zoom da timeline para o projeto inteiro caber na largura. */
+    private fun fitTimeline() {
+        val w = binding.ruler.width.toFloat()
+        if (w <= 0f) return
+        val d = resources.displayMetrics.density
+        binding.ruler.pixelsPerSecond = (w * 0.8f / totalDuration()).coerceIn(12f * d, 400f * d)
+        refreshClips()
+        setTime(time)
+    }
+
+    /** Janela do volume: barra de 0 a 200% (ao vivo) e botão para silenciar/ativar o som do clipe. */
+    private fun showVolumeDialog(l: ShapeLayer) {
+        val d = resources.displayMetrics.density
+        val label = TextView(this).apply {
+            textSize = 22f
+            gravity = android.view.Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+        }
+        val bar = android.widget.SeekBar(this).apply {
+            max = 200
+            progress = (l.volume * 100f).toInt().coerceIn(0, 200)
+        }
+        fun show() {
+            label.text = if (l.muted) getString(R.string.muted_on) else "${(l.volume * 100f).toInt()}%"
+            label.alpha = if (l.muted) 0.5f else 1f
+            bar.alpha = if (l.muted) 0.5f else 1f
+        }
+        bar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: android.widget.SeekBar?, p: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                l.volume = p / 100f
+                // mexer na barra de um clipe mudo religa o som
+                if (l.muted && p > 0) l.muted = false
+                show()
+                updateMuteTint()
+            }
+
+            override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+            override fun onStopTrackingTouch(sb: android.widget.SeekBar?) { commit() }
+        })
+        show()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (20 * d).toInt()
+            setPadding(pad, pad, pad, 0)
+            addView(label)
+            addView(bar)
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.volume_title)
+            .setView(box)
+            .setNeutralButton(if (l.muted) R.string.volume_unmute else R.string.volume_mute) { _, _ ->
+                l.muted = !l.muted
+                updateMuteTint()
+                commit()
+            }
+            .setPositiveButton(R.string.ok, null)
+            .show()
+    }
+
+    private fun updateMuteTint() {
+        val b = _binding ?: return
+        val on = selected?.let { it.muted || it.volume != 1f } == true
+        b.toolsPanel.btnToolMute.imageTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(this, if (on) R.color.accent else R.color.white)
+        )
+    }
+
+    // ---- Configurações do projeto ----
+
+    private fun showSettings() {
+        val items = arrayOf(
+            getString(R.string.set_background),
+            getString(R.string.set_fps, project.fps),
+            getString(R.string.set_layer_seconds, project.layerSeconds)
+        )
+        AlertDialog.Builder(this)
+            .setTitle(R.string.settings)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> chooseBackground()
+                    1 -> chooseFps()
+                    else -> chooseLayerSeconds()
+                }
+            }
+            .show()
+    }
+
+    private fun updateProject(p: Project) {
+        project = p
+        ProjectStore.update(this, p)
+        applyComposition(p.width, p.height, p.background)
+        pushFrame()
+    }
+
+    private fun chooseBackground() {
+        val names = arrayOf(
+            getString(R.string.bg_black), getString(R.string.bg_white), getString(R.string.bg_gray),
+            getString(R.string.bg_blue), getString(R.string.bg_red), getString(R.string.bg_green)
+        )
+        val colors = intArrayOf(
+            0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFF2B2B2B.toInt(),
+            0xFF0B2A5B.toInt(), 0xFF7A1010.toInt(), 0xFF0E5A2A.toInt()
+        )
+        AlertDialog.Builder(this)
+            .setTitle(R.string.set_background)
+            .setItems(names) { _, i -> updateProject(project.copy(background = colors[i])) }
+            .show()
+    }
+
+    private fun chooseFps() {
+        val options = intArrayOf(24, 25, 30, 60)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.set_fps_title)
+            .setItems(options.map { "$it fps" }.toTypedArray()) { _, i ->
+                updateProject(project.copy(fps = options[i]))
+                setTime(time)
+            }
+            .show()
+    }
+
+    private fun chooseLayerSeconds() {
+        val options = intArrayOf(1, 3, 5, 10, 15)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.set_layer_seconds_title)
+            .setItems(options.map { "$it s" }.toTypedArray()) { _, i ->
+                updateProject(project.copy(layerSeconds = options[i]))
+            }
+            .show()
+    }
+
+    // ---- Exportar ----
+
+    private var exporting = false
+
+    /** Gera o MP4 numa thread própria, com barra de progresso e botão de cancelar. */
+    private fun startExport() {
+        if (exporting) return
+        if (layers.none { it.hasVisual }) {
+            soon(R.string.export_empty)
+            return
+        }
+        pause()
+        saveLayers()
+        exporting = true
+        Mp4Exporter.runWithDialog(this, project, layers.map { it.copy(it.id) }) { exporting = false }
+    }
+
+    // ---- Dividir ----
+
+    /** A agulha precisa estar dentro do clipe selecionado (com uma folga de 0,05 s nas pontas). */
+    private fun splitTarget(): ShapeLayer? {
+        val l = selected ?: return null
+        val eps = 0.05f
+        if (time <= l.start + eps || time >= l.start + l.duration - eps) {
+            soon(R.string.split_out_of_range)
+            return null
+        }
+        return l
+    }
+
+    private fun afterTimelineEdit() {
+        if (::audio.isInitialized) audio.prepare(layers)
+        refreshClips()
+        setTime(time)
+        commit()
+    }
+
+    /** Remove a parte antes da agulha (mantém a direita). */
+    private fun trimLeft() {
+        val l = splitTarget() ?: return
+        if (l.kind == LayerKind.GROUP) {
+            trimGroup(l, keepRight = true)
+            return
+        }
+        trimLayerLeft(l)
+        afterTimelineEdit()
+    }
+
+    /** Remove a parte depois da agulha (mantém a esquerda). */
+    private fun trimRight() {
+        val l = splitTarget() ?: return
+        if (l.kind == LayerKind.GROUP) {
+            trimGroup(l, keepRight = false)
+            return
+        }
+        l.duration = time - l.start
+        afterTimelineEdit()
+    }
+
+    /** Corta o clipe em dois na posição da agulha. */
+    private fun splitAtPlayhead() {
+        val l = splitTarget() ?: return
+        if (l.kind == LayerKind.GROUP) {
+            splitGroup(l)
+            return
+        }
+        val end = l.start + l.duration
+        val delta = time - l.start
+        val right = l.copy(UUID.randomUUID().toString())
+        right.start = time
+        right.duration = end - time
+        right.srcStart = l.srcStart + delta * l.speed
+        right.shiftKeyframes(delta)
+        l.duration = delta
+        layers.add(layers.indexOf(l) + 1, right)
+        binding.composition.layers = scopeLayers()
+        afterTimelineEdit()
+    }
+
+    // ---- Tempo e reprodução ----
+
+    private fun totalDuration(): Float {
+        val end = layers.maxOfOrNull { it.start + it.duration } ?: project.layerSeconds.toFloat()
+        return end.coerceAtLeast(1f)
+    }
+
+    private fun isVisibleAt(l: ShapeLayer) = time >= l.start && time <= l.start + l.duration
+
+    private fun formatTimecode(t: Float): String {
+        val fps = project.fps.coerceAtLeast(1)
+        val frames = (t * fps).toInt()
+        val secs = frames / fps
+        return String.format(Locale.US, "%02d:%02d:%02d", secs / 60, secs % 60, frames % fps)
+    }
+
+    /** Vai para o instante [t]: atualiza régua, timecode, clipes e o quadro do player. */
+    private fun setTime(t: Float) {
+        val total = totalDuration()
+        // a agulha pode passar do fim do último clipe (espaço livre); só não fica abaixo de 0
+        time = t.coerceIn(0f, total + FREE_SPACE_SECONDS)
+        for (l in layers) l.applyTime(time)
+        requestVideoFrames()
+        binding.ruler.duration = total
+        binding.ruler.time = time
+        binding.txtTimecode.text = formatTimecode(time)
+        updateClipOffsets()
+        pushFrame()
+        binding.composition.invalidate()
+        if (::transform.isInitialized && transform.isOpen) transform.refresh()
+        if (::curve.isInitialized && curve.isOpen) curve.refresh()
+        if (::shapeEdit.isInitialized && shapeEdit.isOpen) shapeEdit.refresh()
+        if (::fill.isInitialized && fill.isOpen) fill.refresh()
+    }
+
+    /** Lupa do conta-gotas: por cima do preview, lê a cor de uma foto do quadro atual. */
+    private var loupe: LoupeView? = null
+
+    private fun setLoupe(on: Boolean) {
+        val host = binding.composition.parent as? android.view.ViewGroup ?: return
+        loupe?.let { host.removeView(it) }
+        loupe = null
+        if (!on) return
+        val frame = try {
+            binding.player.bitmap
+        } catch (e: Exception) {
+            null
+        }
+        val v = LoupeView(this, frame)
+        v.onPick = { c -> fill.pickColor(c) }
+        host.addView(
+            v, android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        loupe = v
+    }
+
+    /** Pede a cada vídeo visível o quadro do instante atual (o preview só usa o mais recente). */
+    private fun requestVideoFrames() {
+        for (l in layers) {
+            if (l.kind != LayerKind.VIDEO || !isVisibleAt(l)) continue
+            val v = hub.get(l) as? VideoSource ?: continue
+            v.request((l.sourceTime(time) * 1_000_000f).toLong().coerceAtLeast(0L), hub.previewSide)
+        }
+    }
+
+    private var texturesWarmed = false
+
+    /** Envia ao player EGL as camadas visíveis agora (de baixo para cima). */
+    private fun pushFrame() {
+        val snapOf = { l: ShapeLayer ->
+            val src = hub.get(l)
+            if (l.kind != LayerKind.SHAPE && src?.bitmap == null) null
+            else l.toSnap(src, hub.fillBitmap(l))
+        }
+        val eg = editingGroup
+        val snaps = if (eg != null) {
+            // editando o grupo: só os membros, soltos (a máscara aparece como uma forma comum)
+            layers.filter { it.groupId == eg.id && it.shown && isVisibleAt(it) }.mapNotNull(snapOf)
+        } else {
+            buildSnaps(layers, visible = { it.shown && isVisibleAt(it) }, snap = snapOf)
+        }
+        if (!texturesWarmed && eg == null && layers.isNotEmpty()) {
+            // primeira vez: cria as texturas de TODAS as camadas (visíveis ou não) antes do primeiro play
+            texturesWarmed = true
+            binding.player.prewarm(layers.filter { it.kind != LayerKind.GROUP && it.hasVisual }.mapNotNull(snapOf))
+        }
+        binding.player.setFrame(FrameSnap(project.background, snaps))
+        // a moldura de seleção também precisa acompanhar a camada (pad, campos, keyframes)
+        binding.composition.invalidate()
+    }
+
+    private fun play() {
+        if (playing) return
+        playing = true
+        lastFrameNanos = 0L
+        quality.reset(SystemClock.uptimeMillis())
+        audio.update(layers, time, true)
+        binding.btnPlayLoop.imageTintList =
+            ColorStateList.valueOf(ContextCompat.getColor(this, R.color.accent))
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    private fun pause() {
+        if (!playing) return
+        playing = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        if (::audio.isInitialized) audio.pause()
+        if (::hub.isInitialized && _binding != null && hub.previewSide != userSide) {
+            // parado: volta à qualidade escolhida e pede o quadro atual nítido
+            hub.previewSide = userSide
+            requestVideoFrames()
+        }
+        _binding?.btnPlayLoop?.imageTintList =
+            ColorStateList.valueOf(ContextCompat.getColor(this, R.color.white))
+    }
+
+    /** Cada barra de clipe corre com o tempo; só muda translationX (sem novo layout). */
+    private fun updateClipOffsets() {
+        val cx = binding.ruler.width / 2f
+        val pps = binding.ruler.pixelsPerSecond
+        clipBars.forEach { (layer, bar) ->
+            bar.translationX = cx + (layer.start - time) * pps
+            (bar as? ClipBarView)?.setPlayhead(time - layer.start)
+        }
+    }
+
+    /** Um clipe na timeline para cada forma; fica visível mesmo sem seleção. */
+    private fun refreshClips() {
+        val list = binding.clipList
+        updateGroupBounds()
+        list.removeAllViews()
+        clipBars.clear()
+        binding.clipScroll.visibility = if (layers.isEmpty()) View.GONE else View.VISIBLE
+        binding.txtEmptyHint.visibility = if (layers.isEmpty()) View.VISIBLE else View.GONE
+        val pps = binding.ruler.pixelsPerSecond
+        val minWidth = (24 * resources.displayMetrics.density).toInt()
+        // a forma de cima (a última desenhada) fica na primeira linha
+        val scope = scopeLayers().toSet()
+        layers.asReversed().forEach { layer ->
+            // fora do grupo em edição, ou membro de grupo fora da edição: sem linha
+            if (layer !in scope) return@forEach
+            val item = ItemClipBinding.inflate(layoutInflater, list, false)
+            styleRow(item.root)
+            item.txtClipName.text = layer.name
+            item.txtClipName.setBackgroundResource(
+                when {
+                    layer.id in multi -> R.drawable.bg_clip_multi
+                    layer.id == selected?.id -> R.drawable.bg_clip
+                    else -> R.drawable.bg_clip_idle
+                }
+            )
+            item.txtClipName.layoutParams = item.txtClipName.layoutParams.apply {
+                width = (layer.duration * pps).toInt().coerceAtLeast(minWidth)
+            }
+            item.viewClipColor.setBackgroundColor(
+                if (layer.kind == LayerKind.SHAPE || layer.kind == LayerKind.TEXT) layer.color else kindColor(layer.kind)
+            )
+            val pick = View.OnClickListener { select(layer) }
+            // setas nas pontas (só no selecionado) e segurar-e-arrastar para mover
+            val bar = item.txtClipName
+            if (layer.kind == LayerKind.GROUP) bar.background?.mutate()?.setTint(0xFFEF6C5C.toInt())
+            bar.showHandles = layer.id == selected?.id && multi.isEmpty() && layer.kind != LayerKind.GROUP
+            bar.onTrim = { left, dx -> trimByHandle(layer, bar, left, dx) }
+            bar.onTrimEnd = { afterTimelineEdit() }
+            bar.onMoveStart = { beginClipMove(layer, bar) }
+            bar.onMove = { dx, dy -> moveClipLive(layer, bar, dx, dy) }
+            bar.onMoveEnd = { dy -> finishClipMove(layer, bar, dy) }
+            item.txtClipName.setOnClickListener(pick)
+            if (multi.isNotEmpty()) {
+                // modo seleção: o olho vira ✓ e a pílula fica verde nas camadas marcadas
+                val on = layer.id in multi
+                item.imgClipEye.setImageResource(if (on) R.drawable.ic_sel_on else R.drawable.ic_sel_off)
+                item.imgClipEye.alpha = 1f
+                item.clipPill.setBackgroundResource(if (on) R.drawable.bg_pill_sel else R.drawable.bg_tool_tile)
+            } else {
+                item.imgClipEye.setImageResource(if (layer.hidden) R.drawable.ic_eye_off else R.drawable.ic_eye)
+                item.imgClipEye.alpha = if (layer.hidden) 0.5f else 1f
+            }
+            // o bloco inteiro (olho + quadradinho de cor) só mostra/esconde; não seleciona mais
+            // segurar o olho entra no modo seleção; já no modo, tocar marca ou desmarca
+            item.clipPill.setOnLongClickListener {
+                if (multi.isEmpty()) enterSelection(layer) else toggleSelection(layer)
+                true
+            }
+            item.clipPill.setOnClickListener {
+                if (multi.isNotEmpty()) {
+                    toggleSelection(layer)
+                    return@setOnClickListener
+                }
+                layer.hidden = !layer.hidden
+                refreshClips()
+                setTime(time)
+                commit()
+            }
+            // losangos de todas as salas: a sala atual forte, as outras transparentes
+            item.txtClipName.setKeys(layer.tracks.map { list -> list.map { it.t } }, layer.duration)
+            item.txtClipName.setRoom(room.ordinal)
+            item.txtClipName.onKeyTap = { r, idx ->
+                val tr = Track.ALL[r]
+                val list = layer.keys(tr)
+                if (layer.hidden || selected?.id != layer.id) {
+                    // escolher o objeto só seleciona (abre as ferramentas); os gráficos abrem
+                    // quando o losango é tocado com o objeto JÁ selecionado. Oculto: sem gráfico.
+                    select(layer)
+                } else if (list.size < 2) {
+                    Toast.makeText(
+                        this, getString(R.string.room_need_two, getString(tr.labelRes)), Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    select(layer)
+                    props.close()
+                    transform.close()
+                    setRoom(tr)
+                    curve.open(layer, tr, idx.coerceAtMost(list.size - 2))
+                }
+            }
+            list.addView(item.root)
+            clipBars.add(layer to item.txtClipName)
+        }
+        updateClipOffsets()
+        list.post { if (_binding != null) updateClipOffsets() }
+    }
+
+    /** Muda a sala atual: a timeline destaca os losangos dela. */
+    private fun setRoom(r: Track) {
+        room = r
+        clipBars.forEach { (_, bar) -> (bar as? ClipBarView)?.setRoom(r.ordinal) }
+    }
+
+    private fun kindColor(k: LayerKind) = when (k) {
+        LayerKind.VIDEO -> 0xFF42A5F5.toInt()
+        LayerKind.IMAGE -> 0xFFFFA726.toInt()
+        LayerKind.AUDIO -> 0xFFAB47BC.toInt()
+        LayerKind.GROUP -> 0xFFEF6C5C.toInt()
+        else -> 0xFF84F562.toInt()
+    }
+
+    private fun saveLayers() {
+        ProjectStore.saveLayers(this, project.id, layers)
+        ProjectStore.saveMarks(this, project.id, marks)
+    }
+
+    /** Cria a forma escolhida no centro da composição e já a deixa selecionada. */
+    private fun addShape(type: ShapeType) {
+
+        val ratio = project.width.toFloat() / project.height.coerceAtLeast(1)
+        var w = 0.4f
+        var h = w * ratio // quadrada em pixels, qualquer que seja a proporção
+        if (h > 0.8f) {
+            h = 0.8f
+            w = h / ratio
+        }
+        val n = layers.count { it.type == type } + 1
+        val layer = ShapeLayer(
+            id = UUID.randomUUID().toString(),
+            type = type,
+            name = "${getString(type.label)} $n",
+            x = (1f - w) / 2f,
+            y = (1f - h) / 2f,
+            w = w,
+            h = h,
+            color = SHAPE_COLOR,
+            start = time,
+            duration = project.layerSeconds.toFloat().coerceAtLeast(1f)
+        )
+        addLayer(layer)
+    }
+
+    /** Põe a camada no topo, seleciona e registra o ponto de desfazer. */
+    private fun addLayer(layer: ShapeLayer) {
+        addPanel.close()
+        val eg = editingGroup
+        if (eg != null) {
+            // novo objeto nasce dentro do grupo; com máscara, entra logo abaixo dela (a de cima)
+            layer.groupId = eg.id
+            val maskIdx = if (eg.maskMode > 0) layers.indexOfLast { it.groupId == eg.id } else -1
+            if (maskIdx >= 0) layers.add(maskIdx, layer) else layers.add(layer)
+        } else {
+            layers.add(layer)
+        }
+        binding.composition.layers = scopeLayers()
+        select(layer)
+        refreshClips()
+        setTime(time)
+        commit()
+    }
+
+    /** Seleciona uma forma (toque no preview ou ao criar) ou limpa a seleção com null. */
+    private fun select(layer: ShapeLayer?) {
+        groupBorderOpen = false
+        if (multi.isNotEmpty()) {
+            clearMulti()
+            refreshClips()
+        }
+        if (selected?.id == layer?.id) {
+            // sem forma selecionada, o painel de ferramentas não pode ficar na tela
+            if (layer == null) finishHideTools()
+            return
+        }
+        if (selected != null) saveShapeName()
+        props.close()
+        transform.close()
+        curve.close()
+        shapeEdit.close()
+        fill.close()
+        selected = layer
+        applySelectionUi()
+        refreshClips()
+        updateBack()
+    }
+
+    private fun applySelectionUi() {
+        val layer = selected
+        binding.composition.selectedId = layer?.id
+        if (layer != null) {
+            if (!isVisibleAt(layer)) setTime(layer.start)
+            binding.edtShapeName.setText(layer.name)
+            binding.toolsPanel.btnToolEditShape.setText(
+                if (layer.kind == LayerKind.GROUP) R.string.tool_edit_group else R.string.tool_edit_shape
+            )
+            binding.topBar.visibility = View.INVISIBLE
+            binding.shapeBar.visibility = View.VISIBLE
+            updateMuteTint()
+            showTools()
+            revealSelectedRow()
+        } else {
+            restoreClipPadding()
+            binding.edtShapeName.clearFocus()
+            hideKeyboard(binding.edtShapeName)
+            binding.shapeBar.visibility = View.GONE
+            binding.topBar.visibility = View.VISIBLE
+            hideTools()
+        }
+        updateGroupBar()
+    }
+
+    private fun deleteSelected() {
+        val layer = selected ?: return
+        if (layer.kind == LayerKind.GROUP) {
+            layers.filter { it.groupId == layer.id }.forEach { m ->
+                hub.drop(m.id)
+                layers.remove(m)
+            }
+        }
+        layers.remove(layer)
+        hub.drop(layer.id)
+        select(null)
+        binding.composition.layers = scopeLayers()
+        refreshClips()
+        setTime(time)
+        commit()
+    }
+
+    private fun saveShapeName() {
+        val layer = selected ?: return
+        val typed = binding.edtShapeName.text?.toString()?.trim().orEmpty()
+        val name = typed.ifEmpty { layer.name }
+        if (typed.isEmpty()) binding.edtShapeName.setText(name)
+        if (layer.name != name) {
+            layer.name = name
+            commit()
+        }
+        refreshClips()
+    }
+
+    /**
+     * O painel de ferramentas cobre o pedaço de baixo da timeline. Ao selecionar um objeto, a lista rola
+     * sozinha para a linha dele ficar na parte de cima, visível, sem precisar esconder as ferramentas.
+     */
+    private fun revealSelectedRow() {
+        val b = _binding ?: return
+        b.clipList.post {
+            val bb = _binding ?: return@post
+            val sel = selected ?: return@post
+            val row = clipBars.firstOrNull { it.first.id == sel.id }?.second?.parent as? View
+                ?: return@post
+            val d = resources.displayMetrics.density
+            val host = bb.guideTools.parent as? View ?: return@post
+            val hostLoc = IntArray(2)
+            host.getLocationOnScreen(hostLoc)
+            val panelH = host.height * 0.25f
+            val panelTop = hostLoc[1] + host.height * 0.75f
+            // espaço extra embaixo, para as últimas linhas também poderem subir acima das ferramentas
+            bb.clipList.setPadding(0, 0, 0, maxOf((76 * d).toInt(), (panelH + 16 * d).toInt()))
+            val scrollLoc = IntArray(2)
+            bb.clipScroll.getLocationOnScreen(scrollLoc)
+            val visH = (panelTop - scrollLoc[1]).toInt()
+            if (visH <= 0) return@post
+            val margin = (6 * d).toInt()
+            val y = bb.clipScroll.scrollY
+            when {
+                row.bottom + margin > y + visH ->
+                    bb.clipScroll.smoothScrollTo(0, (row.bottom + margin - visH).coerceAtLeast(0))
+                row.top - margin < y ->
+                    bb.clipScroll.smoothScrollTo(0, (row.top - margin).coerceAtLeast(0))
+            }
+        }
+    }
+
+    private fun restoreClipPadding() {
+        val b = _binding ?: return
+        b.clipList.setPadding(0, 0, 0, (76 * resources.displayMetrics.density).toInt())
+    }
+
+    private fun showTools() {
+        val v = binding.toolsPanel.root
+        v.animate().cancel()
+        val wasHidden = v.visibility != View.VISIBLE
+        v.visibility = View.VISIBLE
+        if (wasHidden) {
+            val hidden = if (v.height > 0) v.height else (210 * resources.displayMetrics.density).toInt()
+            v.translationY = hidden.toFloat()
+        }
+        v.animate()
+            .translationY(0f)
+            .setDuration(200)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
+
+    private fun hideTools() {
+        val v = binding.toolsPanel.root
+        if (v.visibility != View.VISIBLE) return
+        v.animate().cancel()
+        v.animate()
+            .translationY(v.height.toFloat())
+            .setDuration(160)
+            .withEndAction { finishHideTools() }
+            .start()
+        // garantia: mesmo que a animação seja interrompida, o painel some
+        v.postDelayed({ finishHideTools() }, 260)
+    }
+
+    /** Estado final de "sem seleção": painel escondido e na posição original. */
+    private fun finishHideTools() {
+        val b = _binding ?: return
+        if (selected != null) return
+        val v = b.toolsPanel.root
+        v.visibility = View.GONE
+        v.translationY = 0f
+    }
+
+    private fun hideKeyboard(v: View) {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(v.windowToken, 0)
+    }
+
+    private fun setupTopBar() {
+        binding.edtProjectName.setText(project.name)
+        binding.edtProjectName.setOnEditorActionListener { v, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                saveName()
+                v.clearFocus()
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.hideSoftInputFromWindow(v.windowToken, 0)
+                true
+            } else false
+        }
+
+        binding.btnExit.setOnClickListener { finish() }
+
+        binding.btnLock.imageTintList =
+            ColorStateList.valueOf(ContextCompat.getColor(this, R.color.white))
+        binding.btnLock.setOnClickListener {
+            locked = !locked
+            binding.composition.editable = !locked
+            if (locked) select(null)
+            val color = if (locked) R.color.accent else R.color.white
+            binding.btnLock.imageTintList =
+                ColorStateList.valueOf(ContextCompat.getColor(this, color))
+        }
+
+        binding.btnSettings.setOnClickListener { showSettings() }
+        binding.btnExport.setOnClickListener { startExport() }
+    }
+
+    /** Salva o nome editado; se ficar vazio, volta ao nome anterior. */
+    private fun saveName() {
+        val typed = binding.edtProjectName.text?.toString()?.trim().orEmpty()
+        val name = typed.ifEmpty { project.name }
+        if (typed.isEmpty()) binding.edtProjectName.setText(name)
+        if (name != project.name) {
+            ProjectStore.rename(this, project.id, name)
+            project = project.copy(name = name)
+        }
+    }
+
+    private fun soon(resId: Int) =
+        Toast.makeText(this, resId, Toast.LENGTH_SHORT).show()
+
+    /** A composição se ajusta a QUALQUER proporção escolhida pelo usuário. */
+    private fun applyComposition(width: Int, height: Int, bgColor: Int) {
+        val comp = binding.compositionHost
+        val lp = comp.layoutParams as ConstraintLayout.LayoutParams
+        lp.dimensionRatio = "${width.coerceAtLeast(1)}:${height.coerceAtLeast(1)}"
+        comp.layoutParams = lp
+
+        comp.background = GradientDrawable().apply {
+            setColor(bgColor)
+            // contorno sutil para enxergar os limites quando o fundo é preto
+            setStroke((1 * resources.displayMetrics.density).toInt(), 0xFF24143F.toInt())
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::addPanel.isInitialized) addPanel.refresh()
+        // ao voltar do segundo plano a superfície GL pode ter sido recriada: remonta o quadro
+        if (_binding != null && ::hub.isInitialized) {
+            // a tela pode ter mudado de tamanho enquanto o app estava em segundo plano: refaz o tamanho do preview
+            binding.player.post { binding.player.refreshSize() }
+            requestVideoFrames()
+            pushFrame()
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        pause()
+        if (_binding != null) {
+            saveName()
+            saveShapeName()
+            saveLayers()
+        }
+        ProjectStore.flush() // a gravação roda em segundo plano: espera chegar ao disco antes de sair
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        ProjectStore.flush()
+        if (::hub.isInitialized) hub.release()
+        if (::audio.isInitialized) audio.release()
+        _binding = null
+    }
+
+    companion object {
+        private const val EXTRA_ID = "project_id"
+        private const val FREE_SPACE_SECONDS = 30f
+        private val SHAPE_COLOR = 0xFF84F562.toInt()
+        private val TEXT_COLOR = 0xFFFFFFFF.toInt()
+
+        fun newIntent(context: Context, projectId: String): Intent =
+            Intent(context, ProjectActivity::class.java).putExtra(EXTRA_ID, projectId)
+    }
+}

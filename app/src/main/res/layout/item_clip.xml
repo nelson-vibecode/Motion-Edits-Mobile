@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="32dp"
+    android:layout_marginBottom="5dp">
+
+    <!-- Barra do clipe: largura = duração, deslocada conforme o tempo (em código) -->
+    <com.edition.mynative.movemotion.ClipBarView
+        android:id="@+id/txtClipName"
+        android:layout_width="85dp"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_clip_idle"
+        android:ellipsize="end"
+        android:gravity="center_vertical"
+        android:maxLines="1"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:textColor="@color/white"
+        android:textSize="15sp" />
+
+    <!-- Olho + cor, fixo à esquerda -->
+    <LinearLayout
+        android:id="@+id/clipPill"
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_tool_tile"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="7dp"
+        android:paddingEnd="7dp">
+
+        <ImageView
+            android:id="@+id/imgClipEye"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:contentDescription="@string/eye_toggle"
+            android:src="@drawable/ic_eye" />
+
+        <View
+            android:id="@+id/viewClipColor"
+            android:layout_width="19dp"
+            android:layout_height="19dp"
+            android:layout_marginStart="7dp" />
+    </LinearLayout>
+</FrameLayout>

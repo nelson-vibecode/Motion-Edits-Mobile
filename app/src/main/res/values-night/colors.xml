@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tema LED roxo: preto com tom roxo e contornos neon. Os nomes green_* são mantidos para não
+         mexer no código; agora são tons de roxo. -->
+    <color name="green_dark">#1A0633</color>
+    <color name="green_mid">#5B1FA8</color>
+    <color name="green_light">#B366F0</color>
+    <color name="mint">#E9C6FF</color>
+    <color name="white">#FFFFFF</color>
+    <color name="accent">#D63FF0</color>
+    <color name="accent_glow">#66D63FF0</color>
+    <color name="neon_red">#FF1654</color>
+    <color name="neon_purple">#7C3AED</color>
+    <color name="sheet_bg">#0A0612</color>
+    <color name="field_bg">#1A1030</color>
+    <color name="tab_bg">#35195C</color>
+    <color name="tab_selected">#5B2E96</color>
+    <color name="text_secondary">#A58BC7</color>
+    <color name="black">#000000</color>
+    <color name="timeline_bg">#0B0614</color>
+    <color name="divider">#3B1766</color>
+    <color name="panel_content">#0F0919</color>
+    <color name="badge_yellow">#FFC93C</color>
+</resources>
