@@ -266,12 +266,15 @@ object Mp4Exporter {
                         val f = feed.prefetch?.take(index)
                         if (f != null) feed.src.setFrame(f)
                     }
+                    // Aplica os keyframes/curvas em TODAS as camadas, grupos inclusive, como o preview faz
+                    // em setTime. buildSnaps só chama [snap] para camadas de objeto; o grupo é montado
+                    // direto a partir dos próprios valores, então sem isto ele ficava parado no vídeo.
+                    for (l in layers) l.applyTime(t)
                     // fim exclusivo: dois clipes colados nunca aparecem juntos no mesmo quadro
                     val snaps = buildSnaps(
                         layers,
                         visible = { it.shown && t >= it.start && t < it.start + it.duration },
                         snap = { l ->
-                            l.applyTime(t)
                             var src: MediaSource? = null
                             var ok = true
                             if (l.kind != LayerKind.SHAPE) {
