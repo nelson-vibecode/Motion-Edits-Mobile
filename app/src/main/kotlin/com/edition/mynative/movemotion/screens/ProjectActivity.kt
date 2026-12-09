@@ -862,7 +862,11 @@ class ProjectActivity : AppCompatActivity() {
     private fun beginClipMove(l: ShapeLayer, bar: View) {
         moveGroup.clear()
         if (l.id in multi) {
-            layers.forEach { if (it.id in multi || it.groupId in multi) moveGroup[it.id] = it.start }
+            val ids = HashSet<String>(multi)
+            layers.filter { it.id in multi && it.kind == LayerKind.GROUP }.forEach { g ->
+                descendants(g).forEach { ids.add(it.id) }
+            }
+            layers.forEach { if (it.id in ids) moveGroup[it.id] = it.start }
         }
         moveOrigStart = l.start
         moveCumDx = 0f
@@ -899,7 +903,7 @@ class ProjectActivity : AppCompatActivity() {
             l.start = snapped.coerceAtLeast(0f)
             if (l.kind == LayerKind.GROUP) {
                 val dt = l.start - before
-                layers.forEach { if (it.groupId == l.id) it.start = (it.start + dt).coerceAtLeast(0f) }
+                descendants(l).forEach { it.start = (it.start + dt).coerceAtLeast(0f) }
             }
             bar.translationY = totalDy
         }
@@ -934,6 +938,24 @@ class ProjectActivity : AppCompatActivity() {
 
     // ---- Editar grupo ----
 
+    /** Tudo o que está dentro de [g], em qualquer nível (grupos dentro de grupos incluídos). */
+    private fun descendants(g: ShapeLayer): List<ShapeLayer> {
+        val out = ArrayList<ShapeLayer>()
+        val seen = HashSet<String>()
+        fun walk(id: String) {
+            for (m in layers) {
+                if (m.groupId == id && seen.add(m.id)) {
+                    out.add(m)
+                    if (m.kind == LayerKind.GROUP) walk(m.id)
+                }
+            }
+        }
+        walk(g.id)
+        return out
+    }
+
+    private fun parentOf(l: ShapeLayer): ShapeLayer? = l.groupId?.let { id -> layers.firstOrNull { it.id == id } }
+
     /** Camadas visíveis agora na timeline e no preview: as do grupo em edição, ou as de fora de grupos. */
     private fun scopeLayers(): List<ShapeLayer> {
         val g = editingGroup
@@ -946,7 +968,7 @@ class ProjectActivity : AppCompatActivity() {
      * para nenhum membro sair de 0,25x a 4x.
      */
     private fun setGroupSpeed(g: ShapeLayer, target: Float) {
-        val ms = layers.filter { it.groupId == g.id }
+        val ms = descendants(g)
         var f = target.coerceIn(0.25f, 4f) / g.speed
         if (ms.isNotEmpty()) {
             val lo = ms.maxOf { 0.25f / it.speed }
@@ -988,39 +1010,62 @@ class ProjectActivity : AppCompatActivity() {
         return !ok
     }
 
+    /** Corta os membros de [g] na agulha, descendo pelos grupos que existem dentro dele. */
+    private fun trimInside(g: ShapeLayer, keepRight: Boolean) {
+        val eps = 0.001f
+        for (m in layers.filter { it.groupId == g.id }) {
+            val end = m.start + m.duration
+            val drop = if (keepRight) end <= time + eps else m.start >= time - eps
+            if (drop) {
+                val gone = HashSet<String>()
+                gone.add(m.id)
+                if (m.kind == LayerKind.GROUP) descendants(m).forEach { gone.add(it.id) }
+                layers.removeAll { it.id in gone }
+                continue
+            }
+            if (m.kind == LayerKind.GROUP) trimInside(m, keepRight)
+            else if (keepRight) {
+                if (m.start < time) trimLayerLeft(m)
+            } else if (end > time) {
+                m.duration = time - m.start
+            }
+        }
+    }
+
     /** Corta o grupo: [keepRight] true tira o que vem antes da agulha, false tira o que vem depois. */
     private fun trimGroup(g: ShapeLayer, keepRight: Boolean) {
         val ms = layers.filter { it.groupId == g.id }
         if (maskMissing(g, ms, keepRight)) return
         val eps = 0.001f
         val oldStart = g.start
-        for (m in ms) {
-            val end = m.start + m.duration
-            if (keepRight) {
-                if (end <= time + eps) layers.remove(m) else if (m.start < time) trimLayerLeft(m)
-            } else {
-                if (m.start >= time - eps) layers.remove(m) else if (end > time) m.duration = time - m.start
+        val innerStarts = descendants(g).filter { it.kind == LayerKind.GROUP }.associate { it.id to it.start }
+        trimInside(g, keepRight)
+        updateGroupBounds()
+        if (keepRight) {
+            g.shiftKeyframes(g.start - oldStart)
+            descendants(g).filter { it.kind == LayerKind.GROUP }.forEach { h ->
+                innerStarts[h.id]?.let { old -> h.shiftKeyframes(h.start - old) }
             }
         }
-        updateGroupBounds()
-        if (keepRight) g.shiftKeyframes(g.start - oldStart)
         binding.composition.layers = scopeLayers()
         afterTimelineEdit()
     }
 
-    /** Divide o grupo em dois na agulha: cada membro que a agulha atravessa também é dividido. */
-    private fun splitGroup(g: ShapeLayer) {
-        val ms = layers.filter { it.groupId == g.id }
-        if (maskMissing(g, ms, null)) return
+    /** Passa para [new] o que vem depois da agulha entre os membros de [old]; grupos cortados se dividem por dentro. */
+    private fun splitMembers(old: ShapeLayer, new: ShapeLayer, shifts: MutableList<Pair<ShapeLayer, Float>>) {
         val eps = 0.001f
-        val oldStart = g.start
-        val right = g.copy(UUID.randomUUID().toString())
-        right.groupId = null
-        for (m in ms) {
+        for (m in layers.filter { it.groupId == old.id }) {
             val end = m.start + m.duration
             when {
-                m.start >= time - eps -> m.groupId = right.id
+                m.start >= time - eps -> m.groupId = new.id
                 end <= time + eps -> {}
+                m.kind == LayerKind.GROUP -> {
+                    val r = m.copy(UUID.randomUUID().toString())
+                    r.groupId = new.id
+                    layers.add(layers.indexOf(m) + 1, r)
+                    shifts.add(r to m.start)
+                    splitMembers(m, r, shifts)
+                }
                 else -> {
                     val r = m.copy(UUID.randomUUID().toString())
                     val d = time - m.start
@@ -1028,15 +1073,28 @@ class ProjectActivity : AppCompatActivity() {
                     r.duration = end - time
                     r.srcStart = m.srcStart + d * m.speed
                     r.shiftKeyframes(d)
-                    r.groupId = right.id
+                    r.groupId = new.id
                     m.duration = d
                     layers.add(layers.indexOf(m) + 1, r)
                 }
             }
         }
+    }
+
+    /** Divide o grupo em dois na agulha: cada membro que a agulha atravessa também é dividido. */
+    private fun splitGroup(g: ShapeLayer) {
+        val ms = layers.filter { it.groupId == g.id }
+        if (maskMissing(g, ms, null)) return
+        val oldStart = g.start
+        val right = g.copy(UUID.randomUUID().toString())
+        right.groupId = g.groupId // a metade nova fica no mesmo nível do grupo
+        // cópia nova de cada grupo cortado + o começo que o original tinha (para ajustar os keyframes)
+        val shifts = ArrayList<Pair<ShapeLayer, Float>>()
+        shifts.add(right to oldStart)
+        splitMembers(g, right, shifts)
         layers.add(layers.indexOf(g) + 1, right)
         updateGroupBounds()
-        right.shiftKeyframes(right.start - oldStart)
+        shifts.forEach { (r, old) -> r.shiftKeyframes(r.start - old) }
         binding.composition.layers = scopeLayers()
         afterTimelineEdit()
     }
@@ -1064,7 +1122,7 @@ class ProjectActivity : AppCompatActivity() {
     private fun exitGroupEdit() {
         val g = editingGroup ?: return
         select(null)
-        editingGroup = null
+        editingGroup = parentOf(g) // grupo dentro de grupo: volta ao de fora; senão, à timeline
         updateGroupBounds()
         refreshGroupBase(g)
         binding.composition.layers = scopeLayers()
@@ -1077,7 +1135,7 @@ class ProjectActivity : AppCompatActivity() {
 
     /** A borda do grupo vale para as formas de dentro. */
     private fun applyGroupBorder(g: ShapeLayer) {
-        layers.filter { it.groupId == g.id && it.kind != LayerKind.GROUP && it.kind != LayerKind.AUDIO }
+        descendants(g).filter { it.kind != LayerKind.GROUP && it.kind != LayerKind.AUDIO }
             .forEach { applyStyle(it, g, 2) }
     }
 
@@ -1119,7 +1177,10 @@ class ProjectActivity : AppCompatActivity() {
     /** Cor e degradê do grupo valem para todos os membros (formas e textos). */
     private fun applyGroupFill(g: ShapeLayer) {
         // imagem e vídeo têm preenchimento próprio (fundo atrás da mídia): o do grupo não passa para eles
-        layers.filter { it.groupId == g.id && it.kind != LayerKind.IMAGE && it.kind != LayerKind.VIDEO }.forEach { m ->
+        descendants(g).filter {
+            it.kind != LayerKind.IMAGE && it.kind != LayerKind.VIDEO &&
+                it.kind != LayerKind.GROUP && it.kind != LayerKind.AUDIO
+        }.forEach { m ->
             applyStyle(m, g, 1)
             if (m.kind == LayerKind.TEXT) hub.refreshText(m)
         }
@@ -1164,34 +1225,32 @@ class ProjectActivity : AppCompatActivity() {
 
     /** O grupo ocupa do começo do primeiro membro ao fim do último. */
     private fun updateGroupBounds() {
-        layers.filter { it.kind == LayerKind.GROUP }.forEach { g ->
+        val done = HashSet<String>()
+        // os grupos de dentro primeiro: o de fora vale pelo começo e pelo fim deles
+        fun fix(g: ShapeLayer, depth: Int) {
+            if (depth > MAX_GROUP_DEPTH + 2 || !done.add(g.id)) return
             val ms = layers.filter { it.groupId == g.id }
-            if (ms.isEmpty()) return@forEach
+            if (ms.isEmpty()) return
+            ms.forEach { if (it.kind == LayerKind.GROUP) fix(it, depth + 1) }
             val s0 = ms.minOf { it.start }
             val e0 = ms.maxOf { it.start + it.duration }
             g.start = s0
             g.duration = (e0 - s0).coerceAtLeast(0.1f)
         }
+        layers.filter { it.kind == LayerKind.GROUP }.forEach { fix(it, 0) }
     }
 
     /**
      * Ícones 1, 2 e 3 da barra: [mode] 0 só agrupa, 1 a forma de cima recorta (fica o que está dentro),
-     * 2 a forma de cima apaga o que está dentro. Com um grupo selecionado, o ícone 1 desfaz o grupo.
+     * 2 a forma de cima apaga o que está dentro. Grupos não se desfazem: dá para agrupar quantas vezes quiser,
+     * inclusive grupos dentro de grupos.
      */
     private fun groupSelected(mode: Int) {
         val sel = layers.filter { it.id in multi }
-        val onlyGroup = sel.singleOrNull()?.takeIf { it.kind == LayerKind.GROUP }
-        if (onlyGroup != null && mode == 0) {
-            layers.filter { it.groupId == onlyGroup.id }.forEach { it.groupId = null }
-            layers.remove(onlyGroup)
-            clearMulti()
-            refreshAfterLayerEdit()
-            Toast.makeText(this, R.string.sel_ungrouped, Toast.LENGTH_SHORT).show()
-            return
-        }
-        val members = sel.filter {
-            it.kind != LayerKind.GROUP && it.kind != LayerKind.AUDIO && it.groupId == null
-        }
+        // Qualquer camada entra (forma, mídia, áudio, texto e até outros grupos). A seleção é sempre do
+        // nível que está aberto: agrupando por dentro de um grupo, o novo grupo nasce dentro dele.
+        val scopeId = editingGroup?.id
+        val members = sel.filter { it.groupId == scopeId }
         if (members.size < 2) {
             Toast.makeText(this, R.string.sel_need_two, Toast.LENGTH_SHORT).show()
             return
@@ -1207,6 +1266,7 @@ class ProjectActivity : AppCompatActivity() {
             start = s0, duration = e0 - s0, kind = LayerKind.GROUP
         )
         g.maskMode = mode
+        g.groupId = scopeId
         members.forEach { it.groupId = g.id }
         refreshGroupBase(g)
         // o grupo ocupa o lugar da camada de cima (é a ordem em que desenha)
@@ -1226,7 +1286,7 @@ class ProjectActivity : AppCompatActivity() {
                 val ids = HashSet<String>()
                 targets.forEach { t ->
                     ids.add(t.id)
-                    if (t.kind == LayerKind.GROUP) layers.filter { it.groupId == t.id }.forEach { ids.add(it.id) }
+                    if (t.kind == LayerKind.GROUP) descendants(t).forEach { ids.add(it.id) }
                 }
                 layers.filter { it.id in ids }.forEach { hub.drop(it.id) }
                 clearMulti()
@@ -1378,7 +1438,7 @@ class ProjectActivity : AppCompatActivity() {
         val ids = HashSet<String>()
         targets.forEach { t ->
             ids.add(t.id)
-            if (t.kind == LayerKind.GROUP) layers.filter { it.groupId == t.id }.forEach { ids.add(it.id) }
+            if (t.kind == LayerKind.GROUP) descendants(t).forEach { ids.add(it.id) }
         }
         return layers.filter { it.id in ids }
     }
@@ -2218,12 +2278,9 @@ class ProjectActivity : AppCompatActivity() {
             else l.toSnap(src, hub.fillBitmap(l))
         }
         val eg = editingGroup
-        val snaps = if (eg != null) {
-            // editando o grupo: só os membros, soltos (a máscara aparece como uma forma comum)
-            layers.filter { it.groupId == eg.id && it.shown && isVisibleAt(it) }.mapNotNull(snapOf)
-        } else {
-            buildSnaps(layers, visible = { it.shown && isVisibleAt(it) }, snap = snapOf)
-        }
+        // editando um grupo: só os membros dele (a máscara aparece como uma forma comum); os grupos que
+        // existem dentro dele continuam desenhados como grupos
+        val snaps = buildSnaps(layers, visible = { it.shown && isVisibleAt(it) }, snap = snapOf, parent = eg?.id)
         if (!texturesWarmed && eg == null && layers.isNotEmpty()) {
             // primeira vez: cria as texturas de TODAS as camadas (visíveis ou não) antes do primeiro play
             texturesWarmed = true
@@ -2482,7 +2539,7 @@ class ProjectActivity : AppCompatActivity() {
     private fun deleteSelected() {
         val layer = selected ?: return
         if (layer.kind == LayerKind.GROUP) {
-            layers.filter { it.groupId == layer.id }.forEach { m ->
+            descendants(layer).forEach { m ->
                 hub.drop(m.id)
                 layers.remove(m)
             }

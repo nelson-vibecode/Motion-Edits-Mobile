@@ -331,7 +331,6 @@
     <string name="sel_group_name">Grupo %1$d</string>
     <string name="sel_mask_name">Agrupar e máscara %1$d</string>
     <string name="sel_need_two">Selecione 2 ou mais camadas</string>
-    <string name="sel_ungrouped">Grupo desfeito</string>
     <string name="sel_delete_title">Excluir %1$d camada(s)?</string>
     <string name="al_left">Alinhar à esquerda</string>
     <string name="al_hcenter">Centralizar na horizontal</string>

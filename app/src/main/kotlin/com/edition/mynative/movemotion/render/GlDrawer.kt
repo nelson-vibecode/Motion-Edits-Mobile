@@ -63,7 +63,8 @@ class GlDrawer {
      * grupo, a cada quadro (muito caro na GPU). Agora cada tamanho é criado uma vez e reaproveitado.
      * Funções: 0 conteúdo, 1 máscara, 2 resultado (conteúdo x máscara).
      */
-    private val fboPool = Array(3) { LinkedHashMap<Long, Fbo>(8, 0.75f, true) }
+    // 3 quadros por nível de grupo (conteúdo, máscara, resultado): grupo dentro de grupo não pisa no de fora
+    private val fboPool = Array(3 * MAX_GROUP_DEPTH) { LinkedHashMap<Long, Fbo>(8, 0.75f, true) }
     private var gProgram = 0
     private var gPos = 0
     private var gA = 0
@@ -322,7 +323,7 @@ class GlDrawer {
         val key = (w.toLong() shl 32) or h.toLong()
         pool[key]?.let { return it }
         // cheio: descarta o tamanho menos usado desta função
-        val cap = if (slot == 0) FBO_POOL_MAIN else FBO_POOL_MASK
+        val cap = if (slot % 3 == 0) FBO_POOL_MAIN else FBO_POOL_MASK
         while (pool.size >= cap) {
             val it = pool.entries.iterator()
             if (!it.hasNext()) break
@@ -424,8 +425,19 @@ class GlDrawer {
         var maxY = bb
         val n = 24
         for (s in g.content) {
-            val hw = max(s.w * width / 2f * rimGrow(s), 1f)
-            val hh = max(s.h * height / 2f * rimGrow(s), 1f)
+            // grupo de dentro: a camada dele cresce pelo próprio excesso (mesma conta do desenho)
+            val sg = s.group
+            var gx = if (sg != null) 1f else rimGrow(s)
+            var gy = gx
+            if (sg != null) {
+                val o = groupOverflow(sg, width, height)
+                val bwPx = max(sg.bw * width, 1f)
+                val bhPx = max(sg.bh * height, 1f)
+                gx = (bwPx + 2f * o[0]) / bwPx
+                gy = (bhPx + 2f * o[1]) / bhPx
+            }
+            val hw = max(s.w * width / 2f * gx, 1f)
+            val hh = max(s.h * height / 2f * gy, 1f)
             val cx = (s.x + s.w / 2f) * width
             val cy = (s.y + s.h / 2f) * height
             val bp = bendParams(s, width, height)
@@ -478,7 +490,11 @@ class GlDrawer {
      * para outro e os dois se juntam num terceiro (conteúdo x máscara, ou x (1 - máscara)). O resultado entra
      * na tela como uma camada comum, com a posição, escala, giro e opacidade do grupo.
      */
-    private fun drawGroup(l: LayerSnap, g: GroupSnap, width: Int, height: Int) {
+    private fun drawGroup(
+        l: LayerSnap, g: GroupSnap, width: Int, height: Int,
+        depth: Int = 0, dstW: Int = width, dstH: Int = height, dstOffX: Float = 0f, dstOffY: Float = 0f
+    ) {
+        if (depth >= MAX_GROUP_DEPTH) return
         val prev = IntArray(1)
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, prev, 0)
         // a caixa de desenho cresce até caber tudo o que os membros ocupam (giro, curva, inclinação)
@@ -491,12 +507,12 @@ class GlDrawer {
         val bh = Math.round(fullH).coerceIn(1, 4096)
         val offX = g.bx * width - ov[0]
         val offY = g.by * height - ov[1]
-        val a = ensureFbo(0, bw, bh)
+        val a = ensureFbo(depth * 3, bw, bh)
         var m: Fbo? = null
         var c: Fbo? = null
         if (g.mask != null) {
-            m = ensureFbo(1, bw, bh)
-            c = ensureFbo(2, bw, bh)
+            m = ensureFbo(depth * 3 + 1, bw, bh)
+            c = ensureFbo(depth * 3 + 2, bw, bh)
             if (gProgram == 0) gProgram = buildGroupProgram()
         }
         val ok = a != null && (g.mask == null || (m != null && c != null && gProgram != 0))
@@ -511,13 +527,13 @@ class GlDrawer {
         GLES20.glViewport(0, 0, bw, bh)
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        for (cl in g.content) drawOne(cl, width, height, offX, offY)
+        for (cl in g.content) drawLayerInto(cl, width, height, offX, offY, bw, bh, depth + 1)
         var result = a.tex
 
         if (g.mask != null && m != null && c != null) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, m.fb)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-            drawOne(g.mask, width, height, offX, offY)
+            drawLayerInto(g.mask, width, height, offX, offY, bw, bh, depth + 1)
 
             // junta: conteúdo x máscara (modo 1) ou conteúdo x (1 - máscara) (modo 2), no terceiro quadro
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, c.fb)
@@ -547,12 +563,22 @@ class GlDrawer {
         }
 
         // de volta à tela: o grupo entra como uma camada, com a transformação dele
+        // (para um grupo de dentro, o destino é o quadro do grupo de fora, com o deslocamento dele)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, prev[0])
-        GLES20.glViewport(0, 0, width, height)
-        GLES20.glUniform2f(uView, width.toFloat(), height.toFloat())
+        GLES20.glViewport(0, 0, dstW, dstH)
+        GLES20.glUniform2f(uView, dstW.toFloat(), dstH.toFloat())
         // a camada do grupo cresce na mesma proporção, em volta do mesmo centro (o giro não muda)
-        drawQuad(l, result, width, height, 0f, 0f, 1f, fullW / baseWpx, fullH / baseHpx)
+        drawQuad(l, result, width, height, dstOffX, dstOffY, 1f, fullW / baseWpx, fullH / baseHpx)
         GLES20.glUniform1f(uFlip, 0f)
+    }
+
+    /** Desenha [l] dentro de um quadro de grupo (de [dstW] x [dstH] px): camada comum ou outro grupo. */
+    private fun drawLayerInto(
+        l: LayerSnap, width: Int, height: Int, offX: Float, offY: Float, dstW: Int, dstH: Int, depth: Int
+    ) {
+        val g = l.group
+        if (g != null) drawGroup(l, g, width, height, depth, dstW, dstH, offX, offY)
+        else drawOne(l, width, height, offX, offY)
     }
 
     private fun compile(type: Int, src: String): Int {
