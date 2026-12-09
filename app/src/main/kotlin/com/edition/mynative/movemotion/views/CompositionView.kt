@@ -106,6 +106,53 @@ class CompositionView @JvmOverloads constructor(
 
     private enum class Mode { NONE, MOVE, RESIZE, PINCH, PIVOT }
 
+    // ---- Encaixe (ímã) ao mover: gruda no centro, nas bordas do quadro e nas outras camadas ----
+    /** Posição "solta" do centro (px) durante o arrasto, antes do encaixe. */
+    private var rawCx = 0f
+    private var rawCy = 0f
+    private var rawInit = false
+
+    /** Mostra (ou apaga, com NaN) as linhas-guia de encaixe; usado também pela ferramenta Mover. */
+    fun setGuides(x: Float, y: Float) {
+        if (guideX.isNaN() && guideY.isNaN() && x.isNaN() && y.isNaN()) return
+        guideX = x
+        guideY = y
+        invalidate()
+    }
+
+    /** Linhas-guia visíveis enquanto encaixado (px da view; NaN = sem linha). */
+    private var guideX = Float.NaN
+    private var guideY = Float.NaN
+    private var snappedX = false
+    private var snappedY = false
+    private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF1DE9E0.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f * resources.displayMetrics.density
+        pathEffect = android.graphics.DashPathEffect(
+            floatArrayOf(10f * resources.displayMetrics.density, 6f * resources.displayMetrics.density), 0f
+        )
+    }
+
+    /**
+     * Procura o alvo mais perto (até [thr] px) entre [targets] para qualquer ponto de [refs].
+     * Devolve o quanto somar à posição e o alvo; null se nada estiver perto.
+     */
+    private fun nearestSnap(refs: FloatArray, targets: List<Float>, thr: Float): Pair<Float, Float>? {
+        var bestD = thr + 1f
+        var bestShift = 0f
+        var bestT = 0f
+        for (r in refs) for (t in targets) {
+            val d = t - r
+            if (kotlin.math.abs(d) < kotlin.math.abs(bestD)) {
+                bestD = d
+                bestShift = d
+                bestT = t
+            }
+        }
+        return if (kotlin.math.abs(bestD) <= thr) bestShift to bestT else null
+    }
+
     private var mode = Mode.NONE
     private var handle = -1
     private var lastX = 0f
@@ -150,6 +197,8 @@ class CompositionView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (!guideX.isNaN()) canvas.drawLine(guideX, 0f, guideX, height.toFloat(), guidePaint)
+        if (!guideY.isNaN()) canvas.drawLine(0f, guideY, width.toFloat(), guideY, guidePaint)
         if (multiIds.isNotEmpty()) {
             for (l in layers) {
                 if (l.id !in multiIds || !pickable(l)) continue
@@ -235,6 +284,11 @@ class CompositionView @JvmOverloads constructor(
                 lastX = e.x
                 lastY = e.y
                 modified = false
+                rawInit = false
+                guideX = Float.NaN
+                guideY = Float.NaN
+                snappedX = false
+                snappedY = false
                 parent?.requestDisallowInterceptTouchEvent(true)
 
                 if (multiIds.isNotEmpty()) {
@@ -368,12 +422,49 @@ class CompositionView @JvmOverloads constructor(
                 lastY = e.y
                 when (mode) {
                     Mode.MOVE -> {
-                        l.x += dxPx / width
-                        l.y += dyPx / height
-                        val ccx = (l.x + l.w / 2f).coerceIn(0f, 1f)
-                        val ccy = (l.y + l.h / 2f).coerceIn(0f, 1f)
-                        l.x = ccx - l.w / 2f
-                        l.y = ccy - l.h / 2f
+                        // posição solta (sem ímã) acumula o dedo; o encaixe só ajusta o que é mostrado
+                        if (!rawInit) {
+                            rawCx = cx(l)
+                            rawCy = cy(l)
+                            rawInit = true
+                        }
+                        rawCx = (rawCx + dxPx).coerceIn(0f, width.toFloat())
+                        rawCy = (rawCy + dyPx).coerceIn(0f, height.toFloat())
+                        val thr = 8f * density
+                        val rot = ((l.rotation % 180f) + 180f) % 180f
+                        val straight = rot < 0.5f || rot > 179.5f
+                        val rx = if (straight) floatArrayOf(rawCx - hw(l), rawCx, rawCx + hw(l)) else floatArrayOf(rawCx)
+                        val ry = if (straight) floatArrayOf(rawCy - hh(l), rawCy, rawCy + hh(l)) else floatArrayOf(rawCy)
+                        val tx = ArrayList<Float>()
+                        val ty = ArrayList<Float>()
+                        tx.add(0f); tx.add(width / 2f); tx.add(width.toFloat())
+                        ty.add(0f); ty.add(height / 2f); ty.add(height.toFloat())
+                        for (o in layers) {
+                            if (o.id == l.id || !pickable(o) || o.groupId != l.groupId) continue
+                            val ox = cx(o)
+                            val oy = cy(o)
+                            tx.add(ox)
+                            ty.add(oy)
+                            val orot = ((o.rotation % 180f) + 180f) % 180f
+                            if (orot < 0.5f || orot > 179.5f) {
+                                tx.add(ox - hw(o)); tx.add(ox + hw(o))
+                                ty.add(oy - hh(o)); ty.add(oy + hh(o))
+                            }
+                        }
+                        val sx = nearestSnap(rx, tx, thr)
+                        val sy = nearestSnap(ry, ty, thr)
+                        val ccx = (rawCx + (sx?.first ?: 0f)).coerceIn(0f, width.toFloat())
+                        val ccy = (rawCy + (sy?.first ?: 0f)).coerceIn(0f, height.toFloat())
+                        guideX = sx?.second ?: Float.NaN
+                        guideY = sy?.second ?: Float.NaN
+                        // um toquinho de vibração quando gruda (só na hora que encaixa, não o tempo todo)
+                        if (sx != null && !snappedX || sy != null && !snappedY) {
+                            performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        snappedX = sx != null
+                        snappedY = sy != null
+                        l.x = ccx / width - l.w / 2f
+                        l.y = ccy / height - l.h / 2f
                     }
                     Mode.RESIZE -> resize(l, dxPx, dyPx)
                     Mode.PIVOT -> {
@@ -416,6 +507,10 @@ class CompositionView @JvmOverloads constructor(
                     return true
                 }
                 multiTapOutside = false
+                guideX = Float.NaN
+                guideY = Float.NaN
+                rawInit = false
+                invalidate()
                 val changed = modified
                 mode = Mode.NONE
                 handle = -1

@@ -52,8 +52,14 @@ class GlDrawer {
     /** Textura da mídia usada como máscara do preenchimento (0 = sem máscara). Vale só para o próximo desenho. */
     private var maskTex = 0
 
-    /** Próximo desenho é o contorno da borda (usa [maskTex] como silhueta). */
-    private var rimMode = false
+    /** Contornos prontos (borda de imagem/vídeo/texto), por mídia + versão + espessura + cor + proporção. */
+    /**
+     * Passada de desenho dentro de um grupo: 0 = normal, 1 = só os contornos (borda) das mídias, 2 = só o resto.
+     * Assim a borda de uma camada do grupo nunca passa por cima de outra camada do mesmo grupo.
+     */
+    private var rimPass = 0
+
+    private val rimCache = LinkedHashMap<String, Fbo>(8, 0.75f, true)
 
     // grupo com máscara: dois quadros fora da tela (conteúdo e máscara) + um programa que os junta
     private class Fbo(val fb: Int, val tex: Int, val w: Int, val h: Int)
@@ -151,6 +157,8 @@ class GlDrawer {
             GLES20.glDeleteTextures(ids.size, ids, 0)
         }
         media.clear()
+        rimCache.values.forEach { freeFbo(it) }
+        rimCache.clear()
         for (pool in fboPool) {
             pool.values.forEach { freeFbo(it) }
             pool.clear()
@@ -194,6 +202,7 @@ class GlDrawer {
     /** Desenha uma camada no quadro atual; [offX]/[offY] (px) deslocam a origem (quadros de grupo). */
     private fun drawOne(l: LayerSnap, width: Int, height: Int, offX: Float = 0f, offY: Float = 0f) {
         val src = l.source
+        if (rimPass == 1 && !((l.media || src is TextSource) && src != null && borderSteps(l) > 0)) return
         val tex = if (src != null) mediaTexture(src) else textureFor(l, l.w * width, l.h * height)
         if (tex == 0) return
         if ((l.media || src is TextSource) && src != null) {
@@ -204,23 +213,18 @@ class GlDrawer {
             // preenchimento de imagem/vídeo: troca os pixels da própria mídia POR DENTRO (cor, degradê ou imagem
             // no lugar da imagem original, respeitando a transparência dela); nada aparece atrás ou fora dela
             // borda: contorno que segue a silhueta (o recorte da imagem, ou as letras), desenhado ATRÁS e para fora
-            if (borderSteps(l) > 0) {
+            if (rimPass != 2 && borderSteps(l) > 0 && src != null) {
                 val f = rimFrac(l)
                 val rpx = f * kotlin.math.sqrt(qw * qh)
                 val ru = rpx / max(qw, 1f)
                 val rv = rpx / max(qh, 1f)
                 val gx = 1f + 2f * ru
                 val gy = 1f + 2f * rv
-                maskTex = tex
-                rimMode = true
-                GLES20.glUniform2f(uRimR, ru, rv)
-                GLES20.glUniform2f(uGrow, gx, gy)
-                val bc = l.borderColor
-                GLES20.glUniform3f(uRimCol, Color.red(bc) / 255f, Color.green(bc) / 255f, Color.blue(bc) / 255f)
-                drawQuad(l, tex, width, height, offX, offY, 0f, gx, gy)
-                rimMode = false
-                maskTex = 0
+                // o contorno é calculado UMA vez (num quadro pequeno guardado em cache) e depois é só uma textura
+                val rim = rimFbo(l, src, tex, qw, qh, ru, rv, gx, gy)
+                if (rim != null) drawQuad(l, rim.tex, width, height, offX, offY, 1f, gx, gy)
             }
+            if (rimPass == 1) return
             val fillTex = if (l.media && l.fillMode != 0 && !(l.fillMode == 3 && l.fillBmp == null)) {
                 textureFor(l, qw, qh, fillOn = true, borderOn = false, shape = ShapeType.SQUARE)
             } else 0
@@ -250,7 +254,7 @@ class GlDrawer {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTex)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glUniform1f(uUseMask, if (rimMode) 2f else 1f)
+            GLES20.glUniform1f(uUseMask, 1f)
         } else {
             GLES20.glUniform1f(uUseMask, 0f)
         }
@@ -527,7 +531,18 @@ class GlDrawer {
         GLES20.glViewport(0, 0, bw, bh)
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        val savedPass = rimPass
+        // 1ª passada: só os contornos de todas as mídias do grupo (ficam por baixo); 2ª: as camadas em si
+        val hasRims = g.content.any {
+            it.group == null && (it.media || it.source is TextSource) && it.source != null && borderSteps(it) > 0
+        }
+        if (hasRims) {
+            rimPass = 1
+            for (cl in g.content) if (cl.group == null) drawLayerInto(cl, width, height, offX, offY, bw, bh, depth + 1)
+            rimPass = 2
+        }
         for (cl in g.content) drawLayerInto(cl, width, height, offX, offY, bw, bh, depth + 1)
+        rimPass = savedPass
         var result = a.tex
 
         if (g.mask != null && m != null && c != null) {
@@ -650,6 +665,78 @@ class GlDrawer {
 
     /** Espessura da borda em passos (0..BORDER_STEPS); 0 = sem borda. */
     private fun borderSteps(l: LayerSnap) = (l.borderWidth.coerceIn(0f, 1f) * BORDER_STEPS).toInt()
+
+    /**
+     * Contorno (borda) da silhueta de [src]: roda o filtro pesado UMA vez num quadro pequeno e guarda. Os
+     * quadros seguintes só desenham essa textura (antes eram ~36 leituras por pixel a cada quadro).
+     * Vídeo muda a cada quadro, então usa um quadro ainda menor.
+     */
+    private fun rimFbo(
+        l: LayerSnap, src: MediaSource, tex: Int, qw: Float, qh: Float,
+        ru: Float, rv: Float, gx: Float, gy: Float
+    ): Fbo? {
+        val steps = borderSteps(l)
+        val aspect = Math.round(qw / max(qh, 1f) * 20f)
+        val key = src.id + "|" + src.version + "|" + steps + "|" + l.borderColor + "|" + aspect
+        rimCache[key]?.let { return it }
+
+        val long = if (src is VideoSource) 256 else 512
+        val ar = (gx * qw) / max(gy * qh, 1f)
+        val fw = (if (ar >= 1f) long else Math.round(long * ar)).coerceAtLeast(16)
+        val fh = (if (ar >= 1f) Math.round(long / ar) else long).coerceAtLeast(16)
+
+        // cheio: descarta o mais antigo (vídeo gera um por quadro)
+        while (rimCache.size >= MAX_RIMS) {
+            val it = rimCache.entries.iterator()
+            if (!it.hasNext()) break
+            val e = it.next()
+            freeFbo(e.value)
+            it.remove()
+        }
+        val prevFb = IntArray(1)
+        val prevVp = IntArray(4)
+        GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, prevFb, 0)
+        GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, prevVp, 0)
+        val fbo = makeFbo(fw, fh)
+        if (fbo == null) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, prevFb[0])
+            return null
+        }
+
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo.fb)
+        GLES20.glViewport(0, 0, fw, fh)
+        GLES20.glClearColor(0f, 0f, 0f, 0f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+
+        GLES20.glUniform2f(uView, fw.toFloat(), fh.toFloat())
+        GLES20.glUniform4f(uBox, fw / 2f, fh / 2f, fw / 2f, fh / 2f)
+        GLES20.glUniform2f(uRot, 1f, 0f)
+        GLES20.glUniform4f(uTilt, 1f, 0f, 1f, 0f)
+        GLES20.glUniform2f(uSkew, 0f, 0f)
+        GLES20.glUniform1f(uZ, 0f)
+        GLES20.glUniform4f(uAdj, 0f, 1f, 1f, 0f)
+        GLES20.glUniform4f(uFx, 0f, 0f, 0f, 0f)
+        GLES20.glUniform4f(uBend, 0f, 0f, 0f, 0f)
+        GLES20.glUniform1f(uAlpha, 1f)
+        GLES20.glUniform1f(uFlip, 0f)
+        GLES20.glUniform2f(uRimR, ru, rv)
+        GLES20.glUniform2f(uGrow, gx, gy)
+        val bc = l.borderColor
+        GLES20.glUniform3f(uRimCol, Color.red(bc) / 255f, Color.green(bc) / 255f, Color.blue(bc) / 255f)
+        GLES20.glUniform1f(uUseMask, 2f)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glUniform1f(uUseMask, 0f)
+
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, prevFb[0])
+        GLES20.glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3])
+        GLES20.glUniform2f(uView, prevVp[2].toFloat(), prevVp[3].toFloat())
+        rimCache[key] = fbo
+        return fbo
+    }
 
     /** Espessura da borda como fração do tamanho da camada. */
     private fun rimFrac(l: LayerSnap) = borderSteps(l) * BORDER_PX_PER_STEP / TEX_SIZE
@@ -796,6 +883,7 @@ class GlDrawer {
         const val FBO_POOL_MAIN = 4
         const val FBO_POOL_MASK = 2
         const val BORDER_STEPS = 40
+        const val MAX_RIMS = 8
         const val BORDER_PX_PER_STEP = 0.8f
         const val BEND_GRID = 72
 

@@ -39,7 +39,11 @@ class TransformPanel(
     /** A sala de keyframes mudou (cada aba é uma sala). */
     private val onRoom: (Track) -> Unit,
     /** Pivot Tail ligado na aba Girar: o preview mostra o ponto da cauda e deixa arrastá-lo. */
-    private val onPivotEdit: (Boolean) -> Unit = {}
+    private val onPivotEdit: (Boolean) -> Unit = {},
+    /** Outras camadas visíveis (do mesmo grupo) onde a camada [l] pode encaixar ao ser movida no pad. */
+    private val snapTargets: (ShapeLayer) -> List<ShapeLayer> = { emptyList() },
+    /** Linhas-guia do encaixe no preview (px; NaN apaga). */
+    private val onGuides: (Float, Float) -> Unit = { _, _ -> }
 ) {
 
     private enum class Tab { MOVE, ROTATE, SCALE, SKEW }
@@ -107,7 +111,13 @@ class TransformPanel(
         fieldViews.forEachIndexed { i, tv -> tv.setOnClickListener { editField(i) } }
 
         b.tfPad.onDelta = { dx, dy -> onPad(dx, dy) }
-        b.tfPad.onEnd = { commitEdit() }
+        b.tfPad.onEnd = {
+            padInit = false
+            snapX = false
+            snapY = false
+            onGuides(Float.NaN, Float.NaN)
+            commitEdit()
+        }
 
         // aba Girar: cada anel gira só o seu eixo
         b.tfGizmo.onRotate = { axis, deg -> onGizmo(axis, deg) }
@@ -417,6 +427,13 @@ class TransformPanel(
 
     // ---- Pad ----
 
+    /** Encaixe no pad Mover: posição solta do centro (px do preview), antes do ímã. */
+    private var padInit = false
+    private var padCx = 0f
+    private var padCy = 0f
+    private var snapX = false
+    private var snapY = false
+
     private fun onPad(dx: Float, dy: Float) {
         val l = layer ?: return
         val (pw, ph) = previewSize()
@@ -427,9 +444,26 @@ class TransformPanel(
                     // para cima aproxima (Z positivo), para baixo afasta
                     l.z += -dy / pw
                 } else {
-                    // 1 px de dedo = 1 px no preview, como arrastar a camada diretamente
-                    l.x += dx / pw
-                    l.y += dy / ph
+                    // 1 px de dedo = 1 px no preview, como arrastar a camada diretamente;
+                    // perto do centro/bordas do quadro e de outras camadas, gruda (como no preview)
+                    if (!padInit) {
+                        padCx = (l.x + l.w / 2f) * pw
+                        padCy = (l.y + l.h / 2f) * ph
+                        padInit = true
+                    }
+                    padCx += dx
+                    padCy += dy
+                    val r = SnapHelper.snap(
+                        l, snapTargets(l), padCx, padCy, pw, ph, 8f * activity.resources.displayMetrics.density
+                    )
+                    if (r.snappedX && !snapX || r.snappedY && !snapY) {
+                        b.tfPad.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    snapX = r.snappedX
+                    snapY = r.snappedY
+                    onGuides(r.guideX, r.guideY)
+                    l.x = r.cx / pw - l.w / 2f
+                    l.y = r.cy / ph - l.h / 2f
                 }
             }
             Tab.ROTATE -> Unit // girar é feito pelo gizmo

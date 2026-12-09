@@ -324,7 +324,9 @@ class ProjectActivity : AppCompatActivity() {
                 }
             },
             onRoom = { setRoom(it) },
-            onPivotEdit = { binding.composition.pivotEdit = it }
+            onPivotEdit = { binding.composition.pivotEdit = it },
+            snapTargets = { me -> layers.filter { it.id != me.id && it.shown && isVisibleAt(it) && it.groupId == me.groupId } },
+            onGuides = { x, y -> binding.composition.setGuides(x, y) }
         )
 
         curve = CurvePanel(
