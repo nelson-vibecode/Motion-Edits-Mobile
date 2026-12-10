@@ -49,6 +49,7 @@ class ProjectActivity : AppCompatActivity() {
     private lateinit var addPanel: AddPanel
     private lateinit var props: PropertyPanel
     private lateinit var transform: TransformPanel
+    private lateinit var effectsPanel: EffectListPanel
     private lateinit var curve: CurvePanel
     private lateinit var shapeEdit: ShapeEditPanel
     private lateinit var fill: FillPanel
@@ -63,6 +64,23 @@ class ProjectActivity : AppCompatActivity() {
     private val marks = mutableListOf<Mark>()
     /** Resolução do preview: lado menor em px (144, 240...); 0 = FULL. Só vale para o preview. */
     private var previewP = 0
+
+    /** Tela de escolha de efeitos: devolve o efeito/predefinição escolhido para o painel de efeitos do editor. */
+    private val pickEffect = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val d = r.data
+        if (r.resultCode != RESULT_OK || d == null) return@registerForActivityResult
+        val layer = selected
+        if (layer == null) {
+            android.widget.Toast.makeText(this, "Selecione uma camada para aplicar o efeito", Toast.LENGTH_SHORT).show()
+            return@registerForActivityResult
+        }
+        if (!effectsPanel.isOpen) effectsPanel.open(layer)
+        effectsPanel.add(
+            layer,
+            d.getStringExtra("effect_id") ?: "",
+            d.getStringExtra("effect_preset") ?: "default"
+        )
+    }
 
     private val pickMedia = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importMedia(uri)
@@ -144,6 +162,7 @@ class ProjectActivity : AppCompatActivity() {
             when {
                 addPanel.isOpen -> addPanel.close()
                 multi.isNotEmpty() -> exitSelection()
+                effectsPanel.isOpen -> effectsPanel.close()
                 curve.isOpen -> curve.close()
                 fill.isOpen -> fill.close()
                 shapeEdit.isOpen -> shapeEdit.close()
@@ -159,6 +178,7 @@ class ProjectActivity : AppCompatActivity() {
         backCallback.isEnabled = (::addPanel.isInitialized && addPanel.isOpen) ||
             (::props.isInitialized && props.isOpen) ||
             multi.isNotEmpty() || editingGroup != null ||
+            (::effectsPanel.isInitialized && effectsPanel.isOpen) ||
             (::curve.isInitialized && curve.isOpen) ||
             (::shapeEdit.isInitialized && shapeEdit.isOpen) ||
             (::fill.isInitialized && fill.isOpen) ||
@@ -175,6 +195,7 @@ class ProjectActivity : AppCompatActivity() {
             return
         }
         project = loaded
+        EffectRegistry.aspect = loaded.width.toFloat() / loaded.height.coerceAtLeast(1)
 
         _binding = ActivityProjectBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -182,6 +203,15 @@ class ProjectActivity : AppCompatActivity() {
         applyComposition(project.width, project.height, project.background)
         setupTopBar()
 
+        effectsPanel = EffectListPanel(
+            activity = this,
+            b = binding.effectsPanel,
+            currentTime = { time },
+            onChange = { pushFrame() },
+            onCommit = { commit() },
+            onOpenChanged = { updateBack() },
+            onAdd = { openEffectPicker() }
+        )
         addPanel = AddPanel(
             activity = this,
             b = binding.addPanel,
@@ -433,7 +463,9 @@ class ProjectActivity : AppCompatActivity() {
             props.close()
             // para tudo ANTES de sair (play, áudio, quadros): nada do preview roda enquanto a tela de Efeitos está aberta
             pause()
-            startActivity(android.content.Intent(this, EffectsActivity::class.java))
+            val sel = selected
+            if (sel != null) effectsPanel.open(sel)
+            openEffectPicker()
         }
         props.onSetSpeed = { g, v -> setGroupSpeed(g, v) }
         tools.btnToolSpeed.setOnClickListener {
@@ -528,6 +560,11 @@ class ProjectActivity : AppCompatActivity() {
         saveLayers()
     }
 
+    private fun openEffectPicker() {
+        pause()
+        pickEffect.launch(android.content.Intent(this, EffectsActivity::class.java))
+    }
+
     private fun undo() {
         props.close()
         transform.close()
@@ -575,6 +612,7 @@ class ProjectActivity : AppCompatActivity() {
         layers.forEach { hub.refreshText(it) }
         binding.composition.layers = scopeLayers()
         selected = layers.firstOrNull { it.id == keepId }
+        if (::effectsPanel.isInitialized) effectsPanel.retarget(selected)
         if (selected != null || hadSelection) applySelectionUi()
         saveLayers()
         refreshClips()
@@ -2082,6 +2120,7 @@ class ProjectActivity : AppCompatActivity() {
 
     private fun updateProject(p: Project) {
         project = p
+        EffectRegistry.aspect = p.width.toFloat() / p.height.coerceAtLeast(1)
         ProjectStore.update(this, p)
         applyComposition(p.width, p.height, p.background)
         pushFrame()
@@ -2224,6 +2263,7 @@ class ProjectActivity : AppCompatActivity() {
         // a agulha pode passar do fim do último clipe (espaço livre); só não fica abaixo de 0
         time = t.coerceIn(0f, total + FREE_SPACE_SECONDS)
         for (l in layers) l.applyTime(time)
+        if (::effectsPanel.isInitialized) effectsPanel.refreshTime()
         requestVideoFrames()
         binding.ruler.duration = total
         binding.ruler.time = time
@@ -2508,6 +2548,7 @@ class ProjectActivity : AppCompatActivity() {
         shapeEdit.close()
         fill.close()
         selected = layer
+        if (::effectsPanel.isInitialized) effectsPanel.retarget(layer)
         applySelectionUi()
         refreshClips()
         updateBack()

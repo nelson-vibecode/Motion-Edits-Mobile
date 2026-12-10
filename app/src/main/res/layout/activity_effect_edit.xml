@@ -1,0 +1,287 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tela de edição de efeito (só layout por enquanto): preview, controles, timeline e lista de efeitos da camada.
+     Abre ao escolher "Configurações padrão" ou uma predefinição na tela de Efeitos. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/effectEditRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/black"
+    android:orientation="vertical">
+
+    <!-- Barra de cima -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:background="@color/panel_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/btnEeBack"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/close_panel"
+            android:padding="14dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_back" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/tool_effects"
+            android:textColor="@color/white"
+            android:textSize="20sp" />
+    </LinearLayout>
+
+    <!-- Preview -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/black">
+
+        <com.edition.mynative.movemotion.EffectPreviewFrameView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </FrameLayout>
+
+    <!-- Controles de reprodução -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:background="@color/black"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp">
+
+        <ImageButton
+            android:id="@+id/btnEeUndo"
+            style="@style/ToolBarIcon"
+            android:alpha="0.9"
+            android:contentDescription="@string/undo"
+            android:src="@drawable/ic_undo" />
+
+        <ImageButton
+            android:id="@+id/btnEeRedo"
+            style="@style/ToolBarIcon"
+            android:alpha="0.4"
+            android:contentDescription="@string/redo"
+            android:src="@drawable/ic_redo" />
+
+        <ImageButton
+            android:id="@+id/btnEeSkipStart"
+            style="@style/ToolBarIcon"
+            android:contentDescription="@string/go_start"
+            android:src="@drawable/ic_skip_start" />
+
+        <ImageButton
+            android:id="@+id/btnEePlay"
+            style="@style/ToolBarIcon"
+            android:contentDescription="@string/play_loop"
+            android:src="@drawable/ic_play_loop" />
+
+        <ImageButton
+            android:id="@+id/btnEeSkipEnd"
+            style="@style/ToolBarIcon"
+            android:contentDescription="@string/go_end"
+            android:src="@drawable/ic_skip_end" />
+
+        <ImageButton
+            android:id="@+id/btnEeDup"
+            style="@style/ToolBarIcon"
+            android:contentDescription="@string/add_layer"
+            android:src="@drawable/ic_add_layer" />
+
+        <ImageButton
+            android:id="@+id/btnEeFit"
+            style="@style/ToolBarIcon"
+            android:contentDescription="@string/fit_view"
+            android:src="@drawable/ic_fit" />
+    </LinearLayout>
+
+    <!-- Timeline: régua, agulha no centro, olho e barra da camada -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="92dp"
+        android:background="@color/timeline_bg">
+
+        <com.edition.mynative.movemotion.EffectMiniRulerView
+            android:layout_width="match_parent"
+            android:layout_height="30dp"
+            android:layout_marginStart="50dp" />
+
+        <TextView
+            android:id="@+id/txtEeBeat"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginStart="64dp"
+            android:layout_marginTop="2dp"
+            android:background="@drawable/bg_badge_new"
+            android:paddingStart="6dp"
+            android:paddingTop="1dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="1dp"
+            android:text="Beat"
+            android:textColor="@color/white"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/txtEeTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="24dp"
+            android:background="@drawable/bg_timecode"
+            android:paddingStart="10dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="2dp"
+            android:text="00:00:00"
+            android:textColor="@color/white"
+            android:textSize="16sp" />
+
+        <!-- olho + miniatura da camada -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_gravity="bottom|start"
+            android:layout_marginBottom="10dp"
+            android:background="@drawable/bg_toolbar_pill"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="8dp">
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:src="@drawable/ic_eye" />
+
+            <View
+                android:layout_width="16dp"
+                android:layout_height="22dp"
+                android:layout_marginStart="10dp"
+                android:background="@color/black" />
+        </LinearLayout>
+
+        <!-- barra da camada, saindo da agulha para a direita -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_gravity="bottom"
+            android:layout_marginStart="180dp"
+            android:layout_marginBottom="10dp"
+            android:background="@drawable/bg_clip" />
+
+        <!-- agulha -->
+        <View
+            android:layout_width="2dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginStart="64dp"
+            android:background="@color/white" />
+    </FrameLayout>
+
+    <!-- Painel de efeitos da camada -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="236dp"
+        android:background="@color/panel_content"
+        android:orientation="horizontal">
+
+        <!-- coluna de ferramentas à esquerda -->
+        <LinearLayout
+            android:layout_width="58dp"
+            android:layout_height="match_parent"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
+
+            <ImageButton
+                android:id="@+id/btnEeRailBack"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/close_panel"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_back" />
+
+            <ImageButton
+                android:id="@+id/btnEeRailKey"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:alpha="0.35"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_tf_key" />
+
+            <ImageButton
+                android:id="@+id/btnEeRailEase"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:alpha="0.35"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_tf_ease" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+
+            <ImageButton
+                android:id="@+id/btnEeRailMore"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_tf_more" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="1dp"
+            android:layout_height="match_parent"
+            android:background="@color/divider" />
+
+        <!-- lista dos efeitos da camada + botão de adicionar -->
+        <ScrollView
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:fillViewport="true">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="8dp">
+
+                <LinearLayout
+                    android:id="@+id/effectList"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <TextView
+                    android:id="@+id/btnEeAddEffect"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/bg_field"
+                    android:gravity="center"
+                    android:text="@string/add_effect"
+                    android:textColor="@color/white"
+                    android:textSize="18sp" />
+            </LinearLayout>
+        </ScrollView>
+    </LinearLayout>
+</LinearLayout>

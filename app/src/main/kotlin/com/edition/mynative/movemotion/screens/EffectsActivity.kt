@@ -15,7 +15,7 @@ import androidx.core.view.WindowInsetsCompat
 /**
  * Tela de Efeitos: separada do editor (o editor pausa o preview ao sair e volta pronto ao fechar esta tela),
  * então escolher efeitos nunca disputa processamento com o preview tocando. Por enquanto só tem o fundo
- * animado e o título "Efeitos" (os efeitos entram aqui depois). Fecha pelo X ou pelo botão voltar.
+ * animado, o título "Efeitos" e as categorias; os efeitos entram aos poucos (veja [EffectCatalog]). Fecha pelo X ou pelo botão voltar.
  */
 class EffectsActivity : AppCompatActivity() {
 
@@ -118,7 +118,9 @@ class EffectsActivity : AppCompatActivity() {
         }
         root.addView(scroll, 1, FrameLayout.LayoutParams(-1, -1))
 
-        // ---- Página de uma categoria (ainda sem efeitos dentro): cabeçalho, descrição e aviso ----
+        val sheet = EffectSheet(this)
+
+        // ---- Página de uma categoria: cabeçalho, descrição e os efeitos dela (ou o aviso) ----
         var swipe: ((Int) -> Unit)? = null
         val detector = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
             override fun onFling(
@@ -165,6 +167,8 @@ class EffectsActivity : AppCompatActivity() {
         })
         // a barra vai por cima da lista (depois dos outros): rolar a lista passa por baixo dela
         root.addView(bar, barLp)
+        // pop-up inferior de um efeito: por cima de tudo
+        root.addView(sheet, FrameLayout.LayoutParams(-1, -1))
 
         var inDetail = false
         fun showList() {
@@ -192,12 +196,35 @@ class EffectsActivity : AppCompatActivity() {
                 setTextColor(0xFFE6E0F5.toInt())
                 gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(12), 0, dp(12), dp(10)) })
-            detailBox.addView(TextView(this).apply {
-                text = "Os efeitos desta categoria chegam em breve."
-                textSize = 14f
-                setTextColor(0xFF9E96B8.toInt())
-                gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(12), 0, dp(12), dp(22)) })
+            val items = EffectCatalog.items(cat)
+            if (items.isEmpty()) {
+                detailBox.addView(TextView(this).apply {
+                    text = "Os efeitos desta categoria chegam em breve."
+                    textSize = 14f
+                    setTextColor(0xFF9E96B8.toInt())
+                    gravity = Gravity.CENTER
+                }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(12), 0, dp(12), dp(22)) })
+            } else {
+                // efeitos da categoria: grade de 2 colunas
+                var k = 0
+                while (k < items.size) {
+                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    for (j in 0..1) {
+                        val item = items.getOrNull(k + j)
+                        if (item == null) {
+                            row.addView(android.view.View(this), LinearLayout.LayoutParams(0, dp(132), 1f))
+                            continue
+                        }
+                        val cell = EffectItemView(this, item)
+                        cell.setOnClickListener { sheet.show(item) }
+                        row.addView(cell, LinearLayout.LayoutParams(0, dp(132), 1f).apply {
+                            setMargins(dp(4), dp(4), dp(4), dp(4))
+                        })
+                    }
+                    detailBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(4), 0, dp(4), dp(14)) })
+                    k += 2
+                }
+            }
             // pontos: mostram em qual das categorias você está; o ponto atual é uma pílula neon
             dots.removeAllViews()
             for (k in cats.indices) {
@@ -260,7 +287,11 @@ class EffectsActivity : AppCompatActivity() {
         back.setOnClickListener { showList() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (inDetail) showList() else finish()
+                when {
+                    sheet.showing -> sheet.hide()
+                    inDetail -> showList()
+                    else -> finish()
+                }
             }
         })
 
@@ -274,6 +305,7 @@ class EffectsActivity : AppCompatActivity() {
             barLp.height = dp(56) + top
             bar.layoutParams = barLp
             val bottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+            sheet.setBottomInset(bottom)
             scroll.setPadding(dp(10), top + dp(56) + dp(12), dp(10), bottom + dp(24))
             detail.setPadding(dp(10), top + dp(56) + dp(12), dp(10), bottom + dp(24))
             insets

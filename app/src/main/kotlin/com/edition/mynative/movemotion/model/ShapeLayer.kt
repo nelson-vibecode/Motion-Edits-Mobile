@@ -211,6 +211,12 @@ class ShapeLayer(
 
     val shown get() = hasVisual && !hidden
 
+    /** Efeitos da camada (ver `efeitos/`), na ordem da lista. */
+    val effects = mutableListOf<LayerEffect>()
+
+    /** Instante (s) da última [applyTime]: os efeitos animados por tempo usam. */
+    @Transient var fxTime: Float = 0f
+
     /** Keyframes da sala [t]. */
     fun keys(t: Track): MutableList<Keyframe> = tracks[t.ordinal]
 
@@ -223,6 +229,7 @@ class ShapeLayer(
      * Escala pode animar sozinha sem empurrar a camada para o lado.
      */
     fun applyTime(time: Float) {
+        fxTime = time
         if (!hasKeys) return
         val rel = time - start
         var cx = x + w / 2f
@@ -465,16 +472,24 @@ class ShapeLayer(
         it.pivot2Y = pivot2Y
         // quem é membro de um grupo continua sendo (exportar, dividir e duplicar não podem soltá-lo)
         it.groupId = groupId
+        effects.forEach { e -> it.effects.add(e.copy()) }
     }
 
     /** Tempo da fonte (s) correspondente ao instante [time] da timeline. */
     fun sourceTime(time: Float): Float = srcStart + (time - start) * speed
 
-    fun toSnap(source: MediaSource?, fillBmp: Bitmap? = null, group: GroupSnap? = null) = LayerSnap(
+    fun toSnap(source: MediaSource?, fillBmp: Bitmap? = null, group: GroupSnap? = null): LayerSnap {
+        // efeitos de movimento (ex.: deslocamento aleatório) somam um desvio à posição só no desenho
+        val off = FloatArray(2)
+        if (effects.isNotEmpty()) EffectRegistry.offset(effects, fxTime, start, off)
+        return buildSnap(source, fillBmp, group, off[0], off[1])
+    }
+
+    private fun buildSnap(source: MediaSource?, fillBmp: Bitmap?, group: GroupSnap?, fxDx: Float, fxDy: Float) = LayerSnap(
         type = type,
         // Tamanho (%) escala a forma em torno do centro, sem limite de 100 e sem redesenhar
-        x = x + w / 2f - w * sp[ShapeParams.SIZE_X] / 200f,
-        y = y + h / 2f - h * sp[ShapeParams.SIZE_Y] / 200f,
+        x = x + w / 2f - w * sp[ShapeParams.SIZE_X] / 200f + fxDx,
+        y = y + h / 2f - h * sp[ShapeParams.SIZE_Y] / 200f + fxDy,
         w = w * sp[ShapeParams.SIZE_X] / 100f,
         h = h * sp[ShapeParams.SIZE_Y] / 100f,
         color = color,

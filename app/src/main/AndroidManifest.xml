@@ -35,6 +35,10 @@
             android:exported="false"
             android:theme="@style/AppTheme.Project" />
         <activity
+            android:name=".EffectEditActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.Project" />
+        <activity
             android:name=".ProjectActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustNothing"

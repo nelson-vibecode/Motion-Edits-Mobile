@@ -110,6 +110,7 @@
     <string name="label_saturation">Saturação</string>
     <string name="label_brightness">Brilho</string>
     <string name="effects_empty">Nenhum efeito nesta camada</string>
+    <string name="effect_adjust_soon">Os ajustes deste efeito chegam em breve</string>
     <string name="add_effect">+ Adicionar efeito</string>
     <string name="split_out_of_range">Coloque a agulha sobre o clipe</string>
     <string name="exporting">Exportando vídeo…</string>

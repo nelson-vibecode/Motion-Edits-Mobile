@@ -177,6 +177,7 @@ object ProjectStore {
                 if (l.keys(Track.ROTATE).any { it.bend != 0f }) {
                     put("rotBend", JSONArray().also { a -> l.keys(Track.ROTATE).forEach { a.put(it.bend.toDouble()) } })
                 }
+                if (l.effects.isNotEmpty()) put("effects", effectsToJson(l.effects))
                 put("fx", JSONArray().also { a -> l.fx.forEach { a.put(it.toDouble()) } })
                 // uma lista de keyframes por sala: {"MOVE": [...], "ROTATE": [...], ...}
                 put("tracks", JSONObject().also { tr ->
@@ -322,6 +323,7 @@ object ProjectStore {
                     fillAlpha = o.optDouble("fillAlpha", 1.0).toFloat()
                 ).also { layer ->
                     layer.volume = o.optDouble("volume", 1.0).toFloat().coerceIn(0f, 2f)
+                    effectsFromJson(o.optJSONArray("effects"), layer.effects)
                     layer.bend = o.optDouble("bend", 0.0).toFloat()
                     layer.pivotOn = o.optBoolean("pivotOn", false)
                     layer.pivotX = o.optDouble("pivotX", 0.0).toFloat()
@@ -428,4 +430,44 @@ object ProjectStore {
         createdAt = o.getLong("createdAt"),
         updatedAt = o.getLong("updatedAt")
     )
+
+    private fun effectsToJson(list: List<LayerEffect>) = JSONArray().also { arr ->
+        for (e in list) arr.put(JSONObject().apply {
+            put("id", e.id)
+            put("on", e.enabled)
+            put("v", JSONArray().also { a -> e.values.forEach { a.put(it.toDouble()) } })
+            put("k", JSONArray().also { ka ->
+                for (kl in e.keys) ka.put(JSONArray().also { a ->
+                    for (k in kl) a.put(JSONObject().apply {
+                        put("t", k.t.toDouble())
+                        put("v", k.v.toDouble())
+                        put("c", JSONArray().also { c -> k.curve.forEach { c.put(it.toDouble()) } })
+                    })
+                })
+            })
+        })
+    }
+
+    private fun effectsFromJson(arr: JSONArray?, out: MutableList<LayerEffect>) {
+        if (arr == null) return
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val def = EffectRegistry.get(o.optString("id")) ?: continue
+            val vals = def.preset("default")
+            o.optJSONArray("v")?.let { v -> for (j in vals.indices) if (j < v.length()) vals[j] = v.optDouble(j, vals[j].toDouble()).toFloat() }
+            val e = LayerEffect(def.id, o.optBoolean("on", true), vals)
+            o.optJSONArray("k")?.let { ka ->
+                for (j in e.keys.indices) {
+                    val kl = ka.optJSONArray(j) ?: continue
+                    for (m in 0 until kl.length()) {
+                        val ko = kl.optJSONObject(m) ?: continue
+                        val ca = ko.optJSONArray("c")
+                        val curve = if (ca != null) FloatArray(ca.length()) { ca.optDouble(it, 0.0).toFloat() } else Curves.fromLegacy(1)
+                        e.keys[j].add(EffKey(ko.optDouble("t", 0.0).toFloat(), ko.optDouble("v", 0.0).toFloat(), curve))
+                    }
+                }
+            }
+            out.add(e)
+        }
+    }
 }
