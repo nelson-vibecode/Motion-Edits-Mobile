@@ -160,6 +160,8 @@ class EffectListPanel(
             var skip = -1
             for (i in def.params.indices) {
                 if (i == skip) continue
+                val cond = def.params[i].showIf
+                if (cond != null && e.values[cond.first].toInt() != cond.second) continue
                 if (def.params[i].toggle) {
                     val tr = ToggleRowView(activity, def.params[i].label, e.values[i] > 0.5f)
                     tr.onToggle = { on ->
@@ -203,6 +205,8 @@ class EffectListPanel(
                     val cr = ChoiceRowView(activity, def.params[i].label, opts, e.values[i].toInt())
                     cr.onPick = { idx ->
                         e.values[i] = idx.toFloat()
+                        // outras propriedades podem aparecer ou sumir conforme a escolha
+                        render()
                         onChange()
                         onCommit()
                     }
@@ -437,6 +441,8 @@ object EffectCatalogTitles {
         "random_offset" -> "Deslocamento aleatório"
         "scale_assist" -> "Assistência de Escala"
         "raster_transform" -> "Transformação Raster"
+        "oscillate" -> "Oscilar"
+        "motion_blur" -> "Desfoque de movimento"
         else -> id
     }
 }

@@ -15,7 +15,9 @@ class ParamSpec(
     /** Interruptor ligado/desligado (valor 0 ou 1). */
     val toggle: Boolean = false,
     /** Esta propriedade e a seguinte aparecem juntas numa linha só (X e Y). */
-    val pairedWithNext: Boolean = false
+    val pairedWithNext: Boolean = false,
+    /** Só aparece quando a propriedade de índice `first` tem o valor `second` (ex.: Ângulo só na Direção "Ângulo"). */
+    val showIf: Pair<Int, Int>? = null
 )
 
 /** Definição de um efeito: propriedades, predefinições e (para efeitos de movimento) o deslocamento. */
@@ -34,13 +36,15 @@ interface EffectDef {
     fun opacity(v: FloatArray, t: Float, out: FloatArray) { out[0] = 1f; out[1] = 1f }
     /** O efeito desenha uma CÓPIA transformada e deixa a camada original no lugar (ex.: Transformação Raster). */
     val keepsOriginal: Boolean get() = false
+    /** O resultado muda com o tempo mesmo sem keyframes (ex.: tremer, oscilar). */
+    val timeVarying: Boolean get() = false
     /** Opacidade (0..1) com que a camada original fica quando [keepsOriginal]. */
     fun originalOpacity(v: FloatArray, t: Float): Float = 1f
 }
 
 /** Lista de todos os efeitos. Cada categoria mora na própria subpasta de `efeitos/`. */
 object EffectRegistry {
-    private val all: Map<String, EffectDef> = listOf<EffectDef>(RandomOffsetEffect, ScaleAssistEffect, RasterTransformEffect).associateBy { it.id }
+    private val all: Map<String, EffectDef> = listOf<EffectDef>(RandomOffsetEffect, ScaleAssistEffect, RasterTransformEffect, OscillateEffect, MotionBlurEffect).associateBy { it.id }
 
     fun get(id: String): EffectDef? = all[id]
 
@@ -54,6 +58,12 @@ object EffectRegistry {
 
     /** Largura da composição em pixels (efeitos com valores em px). */
     @Volatile var compWidth = 1080f
+
+    /** Nível do controle de qualidade do preview (0 = aparelho folgado; maior = perdendo quadros). */
+    @Volatile var qualityLevel = 0
+
+    /** Verdadeiro na thread que exporta o vídeo: efeitos podem usar mais amostras (qualidade) que no preview. */
+    val exporting: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
 
     private val tmp = ThreadLocal.withInitial { FloatArray(2) }
     private val vals = ThreadLocal.withInitial { FloatArray(16) }
@@ -73,6 +83,16 @@ object EffectRegistry {
             out[0] += o[0] / 1000f
             out[1] += o[1] / 1000f * aspect
         }
+    }
+
+    /** Algum efeito (fora o próprio desfoque de movimento) muda com o tempo: por relógio ou por keyframes. */
+    fun isAnimated(effects: List<LayerEffect>): Boolean {
+        for (e in effects) {
+            if (!e.enabled || e.id == MotionBlurEffect.id) continue
+            if (all[e.id]?.timeVarying == true) return true
+            for (k in e.keys) if (k.isNotEmpty()) return true
+        }
+        return false
     }
 
     fun hasGhost(effects: List<LayerEffect>): Boolean = effects.any { it.enabled && all[it.id]?.keepsOriginal == true }

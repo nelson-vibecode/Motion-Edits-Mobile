@@ -10,6 +10,7 @@ import kotlin.math.floor
  */
 object RandomOffsetEffect : EffectDef {
     override val id = "random_offset"
+    override val timeVarying get() = true
 
     const val MAGNITUDE = 0
     const val EVOLUTION = 1

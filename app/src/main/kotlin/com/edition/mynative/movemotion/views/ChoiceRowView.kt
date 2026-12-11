@@ -45,7 +45,9 @@ class ChoiceRowView(context: Context, title: String, private val options: List<S
         for ((i, name) in options.withIndex()) {
             val b = TextView(context).apply {
                 text = name
-                textSize = 17f
+                textSize = 15f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 gravity = Gravity.CENTER
                 setOnClickListener {

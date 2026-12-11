@@ -1,5 +1,6 @@
 package com.edition.mynative.movemotion
 
+import com.edition.mynative.movemotion.engine.GlContext
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.LinearGradient
@@ -87,6 +88,7 @@ class GlDrawer {
     private class MediaTex(val id: Int, var version: Int) {
         var w = 0
         var h = 0
+        var mips = false
     }
 
     private val media = HashMap<String, MediaTex>()
@@ -628,6 +630,20 @@ class GlDrawer {
         return p
     }
 
+    private var npotChecked = false
+    private var npotOk = false
+
+    /** A GPU aceita mipmaps em texturas de tamanho qualquer (GL_OES_texture_npot)? Vê uma vez. */
+    private fun npotMipmaps(): Boolean {
+        if (GlContext.es3) return true // ES 3: mipmaps em qualquer tamanho fazem parte do núcleo
+        if (!npotChecked) {
+            npotChecked = true
+            val ext = GLES20.glGetString(GLES20.GL_EXTENSIONS) ?: ""
+            npotOk = ext.contains("GL_OES_texture_npot") || ext.contains("GL_ARB_texture_non_power_of_two")
+        }
+        return npotOk
+    }
+
     /** Textura de imagem/vídeo/texto; sobe de novo só quando a fonte muda de versão. */
     private fun mediaTexture(s: MediaSource): Int {
         val bmp = s.bitmap ?: return 0
@@ -656,6 +672,17 @@ class GlDrawer {
                     t.h = bmp.height
                 }
                 t.version = version
+                // imagens grandes (estáticas) ganham mipmaps: ao desenhar pequeno, a GPU lê a versão já reduzida
+                // em vez de amostrar a imagem inteira. Menos banda de memória e sem cintilar. Vídeo e texto não.
+                if (s is ImageSource && max(bmp.width, bmp.height) >= MIPMAP_MIN_SIDE && npotMipmaps()) {
+                    GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
+                    if (!t.mips) {
+                        GLES20.glTexParameteri(
+                            GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_NEAREST
+                        )
+                        t.mips = true
+                    }
+                }
             } catch (e: Exception) {
                 return 0
             }
@@ -877,6 +904,8 @@ class GlDrawer {
     }
 
     private companion object {
+        /** Imagens com o lado maior a partir daqui ganham mipmaps. */
+        const val MIPMAP_MIN_SIDE = 512
         const val TEX_SIZE = 512
         const val IMAGE_TEX_SIZE = 1024
         const val MAX_TEXTURES = 32

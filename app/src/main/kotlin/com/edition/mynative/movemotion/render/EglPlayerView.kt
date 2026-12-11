@@ -1,5 +1,6 @@
 package com.edition.mynative.movemotion
 
+import com.edition.mynative.movemotion.engine.GlContext
 import android.content.Context
 import android.graphics.Color
 import android.graphics.SurfaceTexture
@@ -66,7 +67,9 @@ class LayerSnap(
     /** Imagem ou vídeo: aceita preenchimento (fundo atrás da mídia) e borda (moldura em volta). */
     val media: Boolean = false,
     /** Camada original deixada no lugar por efeitos de cópia (desenhada ANTES desta); ver buildSnaps. */
-    val ghost: LayerSnap? = null
+    val ghost: LayerSnap? = null,
+    /** Cópias anteriores do desfoque de movimento (desenhadas antes desta, em ordem). */
+    val pre: List<LayerSnap> = emptyList()
 )
 
 /**
@@ -282,8 +285,7 @@ class EglPlayerView @JvmOverloads constructor(
             }
             val config = configs[0] ?: return false
 
-            val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
-            eglContext = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+            eglContext = GlContext.create(display, config)
             if (eglContext == EGL14.EGL_NO_CONTEXT) return false
 
             eglSurface = EGL14.eglCreateWindowSurface(
@@ -291,6 +293,7 @@ class EglPlayerView @JvmOverloads constructor(
             )
             if (eglSurface == EGL14.EGL_NO_SURFACE) return false
             if (!EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglContext)) return false
+            GlContext.confirm()
 
             EGL14.eglSwapInterval(display, 1)
             return drawer.init()

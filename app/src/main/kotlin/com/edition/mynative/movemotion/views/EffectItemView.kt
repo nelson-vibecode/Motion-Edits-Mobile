@@ -133,6 +133,8 @@ class EffectItemView(context: Context, val item: EffectItem) : View(context) {
         if (item.icon == EffectIconKind.RANDOM_OFFSET) drawRandomOffset(c)
         if (item.icon == EffectIconKind.SCALE_ASSIST) drawScaleAssist(c)
         if (item.icon == EffectIconKind.RASTER_TRANSFORM) drawRasterTransform(c)
+        if (item.icon == EffectIconKind.OSCILLATE) drawOscillate(c)
+        if (item.icon == EffectIconKind.MOTION_BLUR) drawMotionBlur(c)
 
         titleLayout?.let { tl ->
             c.save()
@@ -140,6 +142,48 @@ class EffectItemView(context: Context, val item: EffectItem) : View(context) {
             tl.draw(c)
             c.restore()
         }
+    }
+
+    /** Ícone do Desfoque de movimento: um quadrado correndo da esquerda para a direita, com rastro que some. */
+    private fun drawMotionBlur(c: Canvas) {
+        val k = (t % 1f)
+        val x = cx + (k - 0.5f) * sq * 0.9f
+        val r = sq * 0.22f
+        for (i in 5 downTo 1) {
+            val gx = x - i * sq * 0.14f
+            rect.set(gx - sq / 2f, cy - sq / 2f, gx + sq / 2f, cy + sq / 2f)
+            glowStroke(c, rect, r, 0xFF3CE0FF.toInt(), 0.5f * (1f - i / 6f))
+        }
+        rect.set(x - sq / 2f, cy - sq / 2f, x + sq / 2f, cy + sq / 2f)
+        fill.shader = frontShader
+        c.drawRoundRect(rect, r, r, fill)
+        fill.shader = null
+        line.strokeWidth = 1.4f * d
+        line.color = 0xAAFFFFFF.toInt()
+        c.drawRoundRect(rect, r, r, line)
+    }
+
+    /** Ícone de Oscilar: o quadrado vai e volta, deixando rastros pontilhados dos dois lados. */
+    private fun drawOscillate(c: Canvas) {
+        val x = sin(t * 6.283f) * sq * 0.42f
+        val r = sq * 0.22f
+        line.pathEffect = DashPathEffect(floatArrayOf(3f * d, 4f * d), 0f)
+        line.strokeWidth = 1f * d
+        line.color = 0x66FFFFFF
+        c.drawLine(cx - sq * 0.55f, cy + sq * 0.62f, cx + sq * 0.55f, cy + sq * 0.62f, line)
+        line.pathEffect = null
+        for (k in 0..1) {
+            val gx = cx + (if (k == 0) -1f else 1f) * sq * 0.42f
+            rect.set(gx - sq / 2f, cy - sq / 2f, gx + sq / 2f, cy + sq / 2f)
+            glowStroke(c, rect, r, if (k == 0) 0xFF3CE0FF.toInt() else 0xFFFF5BBE.toInt(), 0.35f)
+        }
+        rect.set(cx + x - sq / 2f, cy - sq / 2f, cx + x + sq / 2f, cy + sq / 2f)
+        fill.shader = frontShader
+        c.drawRoundRect(rect, r, r, fill)
+        fill.shader = null
+        line.strokeWidth = 1.4f * d
+        line.color = 0xAAFFFFFF.toInt()
+        c.drawRoundRect(rect, r, r, line)
     }
 
     /** Ícone da Transformação Raster: o quadrado gira e passeia, deixando o contorno pontilhado do lugar original. */

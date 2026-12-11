@@ -136,6 +136,7 @@ class ProjectActivity : AppCompatActivity() {
             if (!playing || _binding == null) return
             if (lastFrameNanos != 0L) {
                 quality.onFrame((frameTimeNanos - lastFrameNanos) / 1_000_000f, SystemClock.uptimeMillis())
+                EffectRegistry.qualityLevel = quality.level()
                 val side = quality.side(userSide)
                 if (hub.previewSide != side) hub.previewSide = side
                 val dt = ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceAtMost(0.1f)
@@ -187,6 +188,7 @@ class ProjectActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.edition.mynative.movemotion.engine.FxSettings.load(this)
 
         val id = intent.getStringExtra(EXTRA_ID)
         val loaded = id?.let { ProjectStore.get(this, it) }
@@ -2349,6 +2351,7 @@ class ProjectActivity : AppCompatActivity() {
     }
 
     private fun pause() {
+        EffectRegistry.qualityLevel = 0 // parado: desfoque de movimento com qualidade total
         if (!playing) return
         playing = false
         Choreographer.getInstance().removeFrameCallback(frameCallback)

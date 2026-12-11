@@ -5,6 +5,7 @@
 #include <cstring>
 
 #ifdef __ANDROID__
+#include <sched.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -16,7 +17,7 @@ namespace mmfx {
 // ThreadPool
 // ---------------------------------------------------------------------------------------------
 
-ThreadPool::ThreadPool(int totalThreads) {
+ThreadPool::ThreadPool(int totalThreads, uint64_t affinityMask) : affinity_(affinityMask) {
     int extra = std::max(0, totalThreads - 1);
     workers_.reserve(extra);
     for (int i = 0; i < extra; i++) workers_.emplace_back([this] { workerLoop(); });
@@ -44,6 +45,14 @@ void ThreadPool::workerLoop() {
 #ifdef __ANDROID__
     // prioridade baixa: a thread da interface e a do GL do editor ganham sempre
     setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 8);
+    if (affinity_ != 0) {
+        // roda só nos núcleos escolhidos, deixando os mais fortes para a interface e o desenho
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        for (int i = 0; i < 64; i++)
+            if (affinity_ & (1ULL << i)) CPU_SET(i, &set);
+        sched_setaffinity(0, sizeof(set), &set); // se o sistema recusar, segue sem fixar
+    }
 #endif
     uint64_t seen = 0;
     for (;;) {
@@ -325,7 +334,7 @@ bool isIdentity(const M34& m) {
 // Engine
 // ---------------------------------------------------------------------------------------------
 
-Engine::Engine(int totalThreads) : pool_(std::max(1, totalThreads)) {}
+Engine::Engine(int totalThreads, uint64_t affinityMask) : pool_(std::max(1, totalThreads), affinityMask) {}
 
 uint8_t* Engine::buf(int slot, size_t bytes) {
     std::vector<uint8_t>& v = bufs_[slot];

@@ -1,7 +1,7 @@
 package com.edition.mynative.movemotion
 
 /** Desenho do ícone de um efeito (cada um é desenhado em código, no estilo neon da tela de efeitos). */
-enum class EffectIconKind { RANDOM_OFFSET, SCALE_ASSIST, RASTER_TRANSFORM }
+enum class EffectIconKind { RANDOM_OFFSET, SCALE_ASSIST, RASTER_TRANSFORM, OSCILLATE, MOTION_BLUR }
 
 /** Uma predefinição pronta de um efeito (aparece na lista do pop-up, com estrela de favorito). */
 class EffectPreset(val id: String, val tag: String, val name: String)
@@ -60,6 +60,29 @@ object EffectCatalog {
                 tags = listOf("Raster", "Transformar"),
                 presets = emptyList(),
                 icon = EffectIconKind.RASTER_TRANSFORM
+            ),
+            EffectItem(
+                id = "oscillate",
+                title = "Oscilar",
+                english = "Oscillate",
+                hint = "Vai e volta sem parar",
+                description = "Move a camada para frente e para trás repetidamente.",
+                tags = listOf("Agitação", "Ajuste de Propriedade", "Automático"),
+                presets = emptyList(),
+                icon = EffectIconKind.OSCILLATE
+            )
+        ),
+        EffectCategory.BLUR to listOf(
+            EffectItem(
+                id = "motion_blur",
+                title = "Desfoque de movimento",
+                english = "Motion Blur",
+                hint = "Borra o rastro de quem se move",
+                description = "Suaviza o movimento da camada, borrando o rastro por onde ela passou. " +
+                    "Só custa processamento enquanto a camada está se movendo.",
+                tags = listOf("Desfoque", "Movimento", "Automático"),
+                presets = emptyList(),
+                icon = EffectIconKind.MOTION_BLUR
             )
         )
     )

@@ -481,10 +481,21 @@ class ShapeLayer(
     fun toSnap(source: MediaSource?, fillBmp: Bitmap? = null, group: GroupSnap? = null): LayerSnap {
         // efeitos de cópia (Transformação Raster): a camada original fica no lugar, desenhada antes da cópia
         val ghost = if (EffectRegistry.hasGhost(effects)) snapFor(source, fillBmp, group, null, true) else null
+        // desfoque de movimento: várias cópias em instantes próximos (só se a camada estiver se movendo)
+        val mb = effects.firstOrNull { it.enabled && it.id == MotionBlurEffect.id }
+        if (mb != null) {
+            val blurred = MotionBlurSampler.sample(this, mb.valuesAt(fxTime - start)) { mul, pre ->
+                snapFor(source, fillBmp, group, if (pre != null) ghost else null, false, mul, pre ?: emptyList())
+            }
+            if (blurred != null) return blurred
+        }
         return snapFor(source, fillBmp, group, ghost, false)
     }
 
-    private fun snapFor(source: MediaSource?, fillBmp: Bitmap?, group: GroupSnap?, ghost: LayerSnap?, original: Boolean): LayerSnap {
+    private fun snapFor(
+        source: MediaSource?, fillBmp: Bitmap?, group: GroupSnap?, ghost: LayerSnap?, original: Boolean,
+        opMul: Float = 1f, pre: List<LayerSnap> = emptyList()
+    ): LayerSnap {
         val effects = if (original) EffectRegistry.forOriginal(this.effects) else this.effects
         // efeitos de movimento (ex.: deslocamento aleatório) somam um desvio à posição só no desenho
         val off = FloatArray(2)
@@ -498,12 +509,12 @@ class ShapeLayer(
             EffectRegistry.scaleOf(effects, fxTime, start, sc)
         }
         val origA = if (original) EffectRegistry.originalOpacityOf(this.effects, fxTime, start) else 1f
-        return buildSnap(source, fillBmp, group, off[0], off[1], sc[0], sc[1], fxRot, op[0] * origA, op[1], ghost)
+        return buildSnap(source, fillBmp, group, off[0], off[1], sc[0], sc[1], fxRot, op[0] * origA * opMul, op[1], ghost, pre)
     }
 
     private fun buildSnap(
         source: MediaSource?, fillBmp: Bitmap?, group: GroupSnap?,
-        fxDx: Float, fxDy: Float, fxSx: Float, fxSy: Float, fxRot: Float, fxA: Float, fxF: Float, ghost: LayerSnap?
+        fxDx: Float, fxDy: Float, fxSx: Float, fxSy: Float, fxRot: Float, fxA: Float, fxF: Float, ghost: LayerSnap?, pre: List<LayerSnap>
     ) = LayerSnap(
         type = type,
         // Tamanho (%) e escala dos efeitos mudam a forma em torno do centro, sem redesenhar
@@ -530,7 +541,8 @@ class ShapeLayer(
         group = group,
         bend = bend, pivotX = pivotX, pivotY = pivotY, pivot2X = pivot2X, pivot2Y = pivot2Y,
         media = kind == LayerKind.IMAGE || kind == LayerKind.VIDEO,
-        ghost = ghost
+        ghost = ghost,
+        pre = pre
     )
 }
 

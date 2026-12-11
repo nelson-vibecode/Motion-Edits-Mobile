@@ -25,7 +25,7 @@ fun buildSnaps(
         if (members.isEmpty() || l.baseW <= 0f || l.baseH <= 0f) return null
         val maskLayer = if (l.maskMode > 0) members.last() else null
         val contentLayers = if (maskLayer != null) members.dropLast(1) else members
-        val content = contentLayers.mapNotNull { one(it, depth + 1) }.flatMap { listOfNotNull(it.ghost, it) }
+        val content = contentLayers.mapNotNull { one(it, depth + 1) }.flatMap { listOfNotNull(it.ghost) + it.pre + it }
         if (content.isEmpty()) return null
         val mask = maskLayer?.let { one(it, depth + 1) }
         // recorte sem a forma no ar não mostra nada; "apagar" sem a forma deixa tudo como está
@@ -39,6 +39,7 @@ fun buildSnaps(
         if (l.groupId != parent) continue
         one(l, 0)?.let { s ->
             s.ghost?.let { g -> out.add(g) }
+            out.addAll(s.pre)
             out.add(s)
         }
     }

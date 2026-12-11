@@ -37,7 +37,8 @@ constexpr int kStride = 8;
 // Fila de threads para "paralelizar um laço". A thread que chama também trabalha. Uma chamada por vez.
 class ThreadPool {
 public:
-    explicit ThreadPool(int totalThreads);  // conta a thread que chama
+    // totalThreads conta a thread que chama. affinityMask != 0 fixa as threads de trabalho nesses núcleos (bit i = núcleo i).
+    explicit ThreadPool(int totalThreads, uint64_t affinityMask = 0);
     ~ThreadPool();
     ThreadPool(const ThreadPool&) = delete;
     ThreadPool& operator=(const ThreadPool&) = delete;
@@ -50,6 +51,7 @@ private:
     void workerLoop();
     void runChunks();
 
+    uint64_t affinity_ = 0;
     std::vector<std::thread> workers_;
     std::mutex m_;
     std::condition_variable cv_;
@@ -65,7 +67,7 @@ private:
 
 class Engine {
 public:
-    explicit Engine(int totalThreads);
+    explicit Engine(int totalThreads, uint64_t affinityMask = 0);
     int threads() const { return pool_.size(); }
 
     // src/dst: RGBA8888 pré-multiplicado, w*h, strides em bytes. src e dst NÃO podem se sobrepor.

@@ -38,8 +38,7 @@ class EglCore {
             "eglChooseConfig falhou"
         }
         config = configs[0]
-        val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
-        val c = EGL14.eglCreateContext(d, config, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+        val c = GlContext.create(d, config!!)
         check(c != EGL14.EGL_NO_CONTEXT) { "eglCreateContext falhou" }
         context = c
     }
@@ -54,6 +53,7 @@ class EglCore {
 
     fun makeCurrent() {
         check(EGL14.eglMakeCurrent(display, surface, surface, context)) { "eglMakeCurrent falhou" }
+        GlContext.confirm()
     }
 
     /** Carimbo de tempo (ns) do próximo quadro; é ele que vira o tempo do vídeo. */

@@ -260,6 +260,8 @@ object Mp4Exporter {
                 }
 
                 override fun drawFrame(index: Int) {
+                    // na exportação os efeitos podem usar mais amostras (ex.: desfoque de movimento)
+                    EffectRegistry.exporting.set(true)
                     val t = index.toFloat() / fps
                     // um item por quadro, sempre em ordem; null = o quadro anterior ainda vale
                     for (feed in feeds) {

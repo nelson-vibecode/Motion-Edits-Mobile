@@ -22,7 +22,7 @@ object FxNative {
         }
     }
 
-    external fun nCreate(threads: Int): Long
+    external fun nCreate(threads: Int, affinityMask: Long): Long
     external fun nDestroy(handle: Long)
     external fun nTrim(handle: Long)
     external fun nThreads(handle: Long): Int

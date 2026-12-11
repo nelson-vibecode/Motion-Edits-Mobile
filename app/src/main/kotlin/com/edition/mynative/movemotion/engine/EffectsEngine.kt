@@ -74,9 +74,8 @@ object EffectsEngine {
 
     private fun ensureHandle(): Long {
         if (handle == 0L && FxNative.ok) {
-            // uma a menos que os núcleos (a interface precisa de um), de 1 a 4 threads
-            val cores = Runtime.getRuntime().availableProcessors()
-            handle = FxNative.nCreate(min(4, max(1, cores - 1)))
+            // quantas threads e em quais núcleos: escolha manual do usuário (FxSettings) ou leitura do processador
+            handle = FxNative.nCreate(FxSettings.effectiveThreads(), FxSettings.effectiveMask())
         }
         return handle
     }
@@ -137,6 +136,18 @@ object EffectsEngine {
             cache.clear()
             cacheBytes = 0L
         }
+    }
+
+    /** Recria as threads do motor (depois de mudar a quantidade nas configurações). */
+    fun restart() {
+        if (!FxNative.ok) return
+        executor.execute {
+            if (handle != 0L) {
+                FxNative.nDestroy(handle)
+                handle = 0L
+            }
+        }
+        clearCache()
     }
 
     /** Libera a memória dos buffers do motor (chamar quando o editor ficar parado). */
@@ -232,6 +243,7 @@ object EffectsEngine {
         )
         val sb = StringBuilder()
         sb.append(FxNative.nVersion()).append(" · ").append(FxNative.nThreads(h)).append(" threads\n")
+        sb.append(CpuTopology.describe()).append('\n')
         sb.append("Imagem ${width}x$height\n\n")
         for ((name, stack) in tests) {
             FxNative.apply(h, src, dst, stack.ops(), stack.params(), 1f) // aquece

@@ -12,9 +12,9 @@
 extern "C" {
 
 JNIEXPORT jlong JNICALL
-Java_com_edition_mynative_movemotion_engine_FxNative_nCreate(JNIEnv*, jobject, jint threads) {
+Java_com_edition_mynative_movemotion_engine_FxNative_nCreate(JNIEnv*, jobject, jint threads, jlong affinityMask) {
     int t = threads < 1 ? 1 : (threads > 8 ? 8 : threads);
-    return reinterpret_cast<jlong>(new mmfx::Engine(t));
+    return reinterpret_cast<jlong>(new mmfx::Engine(t, static_cast<uint64_t>(affinityMask)));
 }
 
 JNIEXPORT void JNICALL
