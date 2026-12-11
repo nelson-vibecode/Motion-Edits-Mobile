@@ -30,7 +30,9 @@ class EffectListPanel(
     private val onCommit: () -> Unit,
     private val onOpenChanged: () -> Unit,
     /** Abre a tela de escolha de efeitos. */
-    private val onAdd: () -> Unit
+    private val onAdd: () -> Unit,
+    /** Abre o editor de curvas (o mesmo das ferramentas) para os keyframes de uma propriedade. */
+    private val onOpenCurve: (ShapeLayer, LayerEffect, Int, String) -> Unit = { _, _, _, _ -> }
 ) {
     var isOpen = false
         private set
@@ -40,6 +42,7 @@ class EffectListPanel(
     private var selParam = -1
     private val expanded = HashSet<LayerEffect>()
     private val sliders = ArrayList<Triple<LayerEffect, Int, PropSliderView>>()
+    private val refreshers = ArrayList<(Float) -> Unit>()
 
     init {
         b.btnFxBack.setOnClickListener { close() }
@@ -87,6 +90,7 @@ class EffectListPanel(
             s.value = e.valueAt(i, rel)
             s.setKeyState(keyState(e, i, rel), e === selEffect && i == selParam)
         }
+        for (r in refreshers) r(rel)
         updateRail()
     }
 
@@ -114,6 +118,7 @@ class EffectListPanel(
 
     private fun render() {
         sliders.clear()
+        refreshers.clear()
         b.fxList.removeAllViews()
         val l = layer ?: return
         val inf = LayoutInflater.from(activity)
@@ -152,7 +157,58 @@ class EffectListPanel(
                 onCommit()
             }
             row.findViewById<View>(R.id.fxRowMore).setOnClickListener { v -> effectMenu(v, e, def) }
+            var skip = -1
             for (i in def.params.indices) {
+                if (i == skip) continue
+                if (def.params[i].toggle) {
+                    val tr = ToggleRowView(activity, def.params[i].label, e.values[i] > 0.5f)
+                    tr.onToggle = { on ->
+                        e.values[i] = if (on) 1f else 0f
+                        onChange()
+                        onCommit()
+                    }
+                    body.addView(tr)
+                    continue
+                }
+                if (def.params[i].pairedWithNext && i + 1 < def.params.size) {
+                    skip = i + 1
+                    val j = i + 1
+                    val pv = PairSliderView(activity, "Deslocamento", def.params[i], def.params[j])
+                    fun idx(a: Int) = if (a == 0) i else j
+                    fun refresh(r: Float) {
+                        pv.setValues(e.valueAt(i, r), e.valueAt(j, r))
+                        val st = maxOf(keyState(e, i, r), keyState(e, j, r))
+                        pv.setKeyState(st, e === selEffect && (selParam == i || selParam == j))
+                    }
+                    pv.onSelect = { a -> select(e, idx(a)) }
+                    pv.onLive = { a, v -> setValue(e, idx(a), v) }
+                    pv.onDone = { onCommit() }
+                    pv.onType = { a ->
+                        select(e, idx(a))
+                        val sp = def.params[idx(a)]
+                        val cur = e.valueAt(idx(a), currentTime() - l.start)
+                        askNumber(sp, cur) { nv ->
+                            setValue(e, idx(a), nv)
+                            refreshTime()
+                            onCommit()
+                        }
+                    }
+                    refresh(rel)
+                    refreshers.add(::refresh)
+                    body.addView(pv)
+                    continue
+                }
+                val opts = def.params[i].options
+                if (opts != null) {
+                    val cr = ChoiceRowView(activity, def.params[i].label, opts, e.values[i].toInt())
+                    cr.onPick = { idx ->
+                        e.values[i] = idx.toFloat()
+                        onChange()
+                        onCommit()
+                    }
+                    body.addView(cr)
+                    continue
+                }
                 val sv = PropSliderView(activity, def.params[i])
                 sv.value = e.valueAt(i, rel)
                 sv.setKeyState(keyState(e, i, rel), e === selEffect && i == selParam)
@@ -188,6 +244,7 @@ class EffectListPanel(
         }
         sliders.firstOrNull { it.first === e && it.second == i }?.third
             ?.setKeyState(keyState(e, i, rel), true)
+        for (r in refreshers) r(rel)
         updateRail()
         onChange()
     }
@@ -195,6 +252,23 @@ class EffectListPanel(
     private fun insertKey(e: LayerEffect, i: Int, rel: Float, v: Float) {
         e.keys[i].add(EffKey(rel, v))
         e.keys[i].sortBy { it.t }
+    }
+
+    private fun askNumber(spec: ParamSpec, cur: Float, done: (Float) -> Unit) {
+        val et = EditText(activity).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+            setText(String.format(Locale.US, "%.${spec.decimals}f", cur))
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(activity)
+            .setTitle(spec.label)
+            .setView(et)
+            .setPositiveButton("OK") { _, _ ->
+                val v = et.text.toString().replace(',', '.').toFloatOrNull() ?: return@setPositiveButton
+                done(v.coerceIn(spec.min, spec.max))
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun askValue(e: LayerEffect, i: Int, spec: ParamSpec, sv: PropSliderView) {
@@ -222,7 +296,7 @@ class EffectListPanel(
     private fun updateRail() {
         val ok = selEffect != null && selParam >= 0
         b.btnFxKey.alpha = if (ok) 1f else 0.35f
-        val animated = ok && selEffect!!.keys[selParam].isNotEmpty()
+        val animated = ok && selEffect!!.keys[selParam].size >= 2
         b.btnFxEase.alpha = if (animated) 1f else 0.35f
     }
 
@@ -256,30 +330,33 @@ class EffectListPanel(
     private fun cycleEase() {
         val l = layer ?: return
         val e = selEffect
-        if (e == null || selParam < 0 || e.keys[selParam].isEmpty()) {
-            Toast.makeText(activity, "Crie keyframes na propriedade primeiro", Toast.LENGTH_SHORT).show()
+        if (e == null || selParam < 0 || e.keys[selParam].size < 2) {
+            Toast.makeText(activity, "Crie 2 keyframes na propriedade para editar a curva", Toast.LENGTH_SHORT).show()
             return
         }
-        val rel = currentTime() - l.start
-        val ks = e.keys[selParam]
-        // o trecho que começa no keyframe mais próximo antes (ou igual) ao instante atual
-        val k = ks.lastOrNull { it.t <= rel + 0.02f } ?: ks.first()
-        val names = listOf("Linear", "Suave", "Entrada", "Saída")
-        var cur = 0
-        for (n in 0..3) if (Curves.typeOf(k.curve) == Curves.typeOf(Curves.fromLegacy(n)) &&
-            k.curve.take(4).zip(Curves.fromLegacy(n).take(4)).all { abs(it.first - it.second) < 0.001f }) cur = n
-        val next = (cur + 1) % 4
-        k.curve = Curves.fromLegacy(next)
-        Toast.makeText(activity, "Suavização: ${names[next]}", Toast.LENGTH_SHORT).show()
-        onChange()
-        onCommit()
+        val def = EffectRegistry.get(e.id)
+        val spec = def?.params?.getOrNull(selParam)
+        val name = if (spec != null && spec.pairedWithNext) "Deslocamento X" else
+            if (def != null && selParam > 0 && def.params[selParam - 1].pairedWithNext) "Deslocamento Y" else (spec?.label ?: "")
+        onOpenCurve(l, e, selParam, name)
     }
 
     private fun moreMenu(anchor: View) {
         val l = layer ?: return
         val pm = PopupMenu(activity, anchor)
         pm.menu.add(0, 1, 0, "Remover todos os efeitos")
+        pm.menu.add(0, 2, 1, "Colar efeito").isEnabled = EffectClipboard.effect != null
         pm.setOnMenuItemClickListener {
+            if (it.itemId == 2) {
+                val c = EffectClipboard.pasteEffect() ?: return@setOnMenuItemClickListener true
+                l.effects.add(c)
+                expanded.add(c)
+                selEffect = c
+                selParam = -1
+                render()
+                onChange()
+                onCommit()
+            }
             if (it.itemId == 1) {
                 l.effects.clear()
                 expanded.clear()
@@ -300,6 +377,9 @@ class EffectListPanel(
         pm.menu.add(0, 1, 0, "Redefinir propriedades")
         pm.menu.add(0, 2, 1, "Duplicar efeito")
         pm.menu.add(0, 3, 2, "Remover keyframes")
+        pm.menu.add(0, 4, 3, "Copiar efeito")
+        pm.menu.add(0, 5, 4, "Copiar curva do trecho")
+        pm.menu.add(0, 6, 5, "Colar curva nos trechos")
         pm.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> {
@@ -310,6 +390,32 @@ class EffectListPanel(
                     val c = e.copy()
                     l.effects.add(l.effects.indexOf(e) + 1, c)
                     expanded.add(c)
+                }
+                4 -> {
+                    EffectClipboard.copyEffect(e)
+                    Toast.makeText(activity, "Efeito copiado", Toast.LENGTH_SHORT).show()
+                    return@setOnMenuItemClickListener true
+                }
+                5, 6 -> {
+                    val p = if (selEffect === e) selParam else -1
+                    if (p < 0 || e.keys[p].size < 2) {
+                        Toast.makeText(activity, "Escolha uma propriedade com 2 ou mais keyframes", Toast.LENGTH_SHORT).show()
+                        return@setOnMenuItemClickListener true
+                    }
+                    val ks = e.keys[p]
+                    if (it.itemId == 5) {
+                        val rel = currentTime() - l.start
+                        val k = ks.dropLast(1).lastOrNull { k -> k.t <= rel + 0.02f } ?: ks.first()
+                        EffectClipboard.curve = k.curve.copyOf()
+                        Toast.makeText(activity, "Curva copiada", Toast.LENGTH_SHORT).show()
+                        return@setOnMenuItemClickListener true
+                    }
+                    val c = EffectClipboard.curve
+                    if (c == null) {
+                        Toast.makeText(activity, "Nenhuma curva copiada", Toast.LENGTH_SHORT).show()
+                        return@setOnMenuItemClickListener true
+                    }
+                    for (i in 0 until ks.size - 1) ks[i].curve = c.copyOf()
                 }
                 3 -> for (i in e.keys.indices) {
                     if (e.keys[i].isNotEmpty()) e.values[i] = e.valueAt(i, currentTime() - l.start)
@@ -329,6 +435,8 @@ class EffectListPanel(
 object EffectCatalogTitles {
     fun of(id: String): String = when (id) {
         "random_offset" -> "Deslocamento aleatório"
+        "scale_assist" -> "Assistência de Escala"
+        "raster_transform" -> "Transformação Raster"
         else -> id
     }
 }

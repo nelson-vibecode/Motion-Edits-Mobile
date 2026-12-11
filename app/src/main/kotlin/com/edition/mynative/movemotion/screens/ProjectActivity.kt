@@ -162,8 +162,8 @@ class ProjectActivity : AppCompatActivity() {
             when {
                 addPanel.isOpen -> addPanel.close()
                 multi.isNotEmpty() -> exitSelection()
-                effectsPanel.isOpen -> effectsPanel.close()
                 curve.isOpen -> curve.close()
+                effectsPanel.isOpen -> effectsPanel.close()
                 fill.isOpen -> fill.close()
                 shapeEdit.isOpen -> shapeEdit.close()
                 props.isOpen -> props.close()
@@ -196,6 +196,7 @@ class ProjectActivity : AppCompatActivity() {
         }
         project = loaded
         EffectRegistry.aspect = loaded.width.toFloat() / loaded.height.coerceAtLeast(1)
+        EffectRegistry.compWidth = loaded.width.toFloat()
 
         _binding = ActivityProjectBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -210,7 +211,8 @@ class ProjectActivity : AppCompatActivity() {
             onChange = { pushFrame() },
             onCommit = { commit() },
             onOpenChanged = { updateBack() },
-            onAdd = { openEffectPicker() }
+            onAdd = { openEffectPicker() },
+            onOpenCurve = { l, e, i, name -> curve.openEffect(l, e, i, name) }
         )
         addPanel = AddPanel(
             activity = this,
@@ -465,7 +467,8 @@ class ProjectActivity : AppCompatActivity() {
             pause()
             val sel = selected
             if (sel != null) effectsPanel.open(sel)
-            openEffectPicker()
+            // já tem efeitos: abre direto a lista; a tela de escolha só vem pelo "+ Adicionar efeito" (ou se estiver vazia)
+            if (sel == null || sel.effects.isEmpty()) openEffectPicker()
         }
         props.onSetSpeed = { g, v -> setGroupSpeed(g, v) }
         tools.btnToolSpeed.setOnClickListener {
@@ -2121,6 +2124,7 @@ class ProjectActivity : AppCompatActivity() {
     private fun updateProject(p: Project) {
         project = p
         EffectRegistry.aspect = p.width.toFloat() / p.height.coerceAtLeast(1)
+        EffectRegistry.compWidth = p.width.toFloat()
         ProjectStore.update(this, p)
         applyComposition(p.width, p.height, p.background)
         pushFrame()

@@ -64,7 +64,9 @@ class LayerSnap(
     val pivot2X: Float = Float.NaN,
     val pivot2Y: Float = Float.NaN,
     /** Imagem ou vídeo: aceita preenchimento (fundo atrás da mídia) e borda (moldura em volta). */
-    val media: Boolean = false
+    val media: Boolean = false,
+    /** Camada original deixada no lugar por efeitos de cópia (desenhada ANTES desta); ver buildSnaps. */
+    val ghost: LayerSnap? = null
 )
 
 /**

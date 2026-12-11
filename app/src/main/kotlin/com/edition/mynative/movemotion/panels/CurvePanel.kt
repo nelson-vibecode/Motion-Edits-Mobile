@@ -57,7 +57,39 @@ class CurvePanel(
     /** Tempo do fim do trecho quando o botão giratório começou a girar. */
     private var dialStartT = Float.NaN
 
-    private val keys: List<Keyframe> get() = layer?.keys(track) ?: emptyList()
+    /** Modo efeito: edita as curvas dos keyframes de UMA propriedade de um efeito (em vez de uma sala). */
+    private var fxE: LayerEffect? = null
+    private var fxP = 0
+    private var fxName = ""
+
+    private val keys: List<CurveKey> get() = fxE?.keys?.get(fxP) ?: layer?.keys(track) ?: emptyList()
+
+    private fun setCurveAt(i: Int, c: FloatArray) {
+        val e = fxE
+        if (e != null) { e.keys[fxP][i].curve = c; return }
+        val list = layer?.keys(track) ?: return
+        list[i] = list[i].withCurve(c)
+    }
+
+    /** Abre o editor de curvas para os keyframes da propriedade [param] do efeito [e]. */
+    fun openEffect(l: ShapeLayer, e: LayerEffect, param: Int, name: String) {
+        if (e.keys[param].size < 2) {
+            Toast.makeText(activity, R.string.curve_need_two, Toast.LENGTH_SHORT).show()
+            return
+        }
+        fxE = e
+        fxP = param
+        fxName = name
+        layer = l
+        seg = segmentAt()
+        lastTime = currentTime()
+        if (!isOpen) {
+            isOpen = true
+            b.root.visibility = View.VISIBLE
+            onOpenChanged()
+        }
+        show()
+    }
 
     init {
         b.btnCvBack.setOnClickListener { close() }
@@ -116,6 +148,7 @@ class CurvePanel(
      * ou no da agulha. Se a sala não tem 2 keyframes, tenta outra sala que tenha.
      */
     fun open(l: ShapeLayer, room: Track, hint: Int = -1) {
+        fxE = null
         val use = if (l.keys(room).size >= 2) room
         else Track.ALL.firstOrNull { it.group == room.group && l.keys(it).size >= 2 }
         if (use == null) {
@@ -140,6 +173,7 @@ class CurvePanel(
         isOpen = false
         b.root.visibility = View.GONE
         layer = null
+        fxE = null
         onOpenChanged()
     }
 
@@ -151,7 +185,7 @@ class CurvePanel(
      */
     fun refresh() {
         val l = layer ?: return
-        if (l.keys(track).size < 2) {
+        if (keys.size < 2) {
             close()
             return
         }
@@ -167,7 +201,7 @@ class CurvePanel(
     /** Troca de sala pelas abas. */
     private fun pickRoom(t: Track) {
         val l = layer ?: return
-        if (t == track) return
+        if (fxE != null || t == track) return
         if (l.keys(t).size < 2) {
             Toast.makeText(
                 activity, activity.getString(R.string.room_need_two, activity.getString(t.labelRes)),
@@ -200,6 +234,10 @@ class CurvePanel(
 
     private fun updateRoomTabs() {
         val l = layer ?: return
+        if (fxE != null) {
+            roomTabs.forEach { it.visibility = View.GONE }
+            return
+        }
         Track.ALL.forEachIndexed { i, t ->
             val tv = roomTabs[i]
             // transformação e forma têm abas diferentes: só mostra as do grupo atual
@@ -246,11 +284,11 @@ class CurvePanel(
         }
     }
 
-    private fun infoText(k0: Keyframe, k1: Keyframe): String {
+    private fun infoText(k0: CurveKey, k1: CurveKey): String {
         updateSelection(k0.curve)
         return activity.getString(
             R.string.curve_info_room,
-            activity.getString(layer?.let { ShapeParams.labelFor(it.type, track) } ?: track.labelRes), seg + 1, keys.size - 1,
+            if (fxE != null) fxName else activity.getString(layer?.let { ShapeParams.labelFor(it.type, track) } ?: track.labelRes), seg + 1, keys.size - 1,
             String.format(ptBr, "%.2f", k0.t), String.format(ptBr, "%.2f", k1.t),
             activity.getString(Curves.nameRes(k0.curve))
         )
@@ -282,9 +320,9 @@ class CurvePanel(
     /** Troca a curva do trecho atual da sala; [commit] salva (pontos soltos já salvam no onEnd). */
     private fun applyCurve(c: FloatArray, commit: Boolean) {
         val l = layer ?: return
-        val list = l.keys(track)
+        val list = keys
         if (list.size < 2) return
-        list[seg] = list[seg].withCurve(c)
+        setCurveAt(seg, c)
         l.applyTime(currentTime())
         onChange()
         if (commit) onCommit()
@@ -299,13 +337,18 @@ class CurvePanel(
      */
     private fun turnDial(steps: Int) {
         val l = layer ?: return
-        val list = l.keys(track)
+        val list = keys
         if (dialStartT.isNaN() || seg + 1 >= list.size) return
         val lo = list[seg].t + 0.01f
         val hi = (if (seg + 2 < list.size) list[seg + 2].t - 0.01f else l.duration).coerceAtLeast(lo)
         val nt = (dialStartT + steps * 0.1f).coerceIn(lo, hi)
         if (nt == list[seg + 1].t) return
-        list[seg + 1] = list[seg + 1].at(nt)
+        val fe = fxE
+        if (fe != null) fe.keys[fxP][seg + 1].t = nt
+        else {
+            val kl = l.keys(track)
+            kl[seg + 1] = kl[seg + 1].at(nt)
+        }
         l.applyTime(currentTime())
         onChange()
         show()
@@ -319,29 +362,29 @@ class CurvePanel(
         pm.menu.add(0, 3, 2, R.string.curve_copy)
         pm.menu.add(0, 4, 3, R.string.curve_paste)
         pm.setOnMenuItemClickListener { item ->
-            val list = l.keys(track)
+            val list = keys
             if (list.size >= 2) {
                 when (item.itemId) {
                     // copiar/colar a curva do trecho (vale entre trechos, salas e camadas)
                     3 -> {
-                        copiedCurve = list[seg].curve.copyOf()
+                        EffectClipboard.curve = list[seg].curve.copyOf()
                         Toast.makeText(activity, R.string.curve_copied, Toast.LENGTH_SHORT).show()
                         return@setOnMenuItemClickListener true
                     }
                     4 -> {
-                        val c = copiedCurve
+                        val c = EffectClipboard.curve
                         if (c == null) {
                             Toast.makeText(activity, R.string.curve_nothing_copied, Toast.LENGTH_SHORT).show()
                             return@setOnMenuItemClickListener true
                         }
-                        list[seg] = list[seg].withCurve(c.copyOf())
+                        setCurveAt(seg, c.copyOf())
                     }
                     // "todos os trechos" = todos os trechos DESTA sala
                     1 -> {
                         val c = list[seg].curve
-                        for (i in 0 until list.size - 1) list[i] = list[i].withCurve(c)
+                        for (i in 0 until list.size - 1) setCurveAt(i, c.copyOf())
                     }
-                    2 -> list[seg] = list[seg].withCurve(Curves.LINEAR)
+                    2 -> setCurveAt(seg, Curves.LINEAR.copyOf())
                 }
                 l.applyTime(currentTime())
                 onChange()

@@ -1,7 +1,7 @@
 package com.edition.mynative.movemotion
 
 /** Desenho do ícone de um efeito (cada um é desenhado em código, no estilo neon da tela de efeitos). */
-enum class EffectIconKind { RANDOM_OFFSET }
+enum class EffectIconKind { RANDOM_OFFSET, SCALE_ASSIST, RASTER_TRANSFORM }
 
 /** Uma predefinição pronta de um efeito (aparece na lista do pop-up, com estrela de favorito). */
 class EffectPreset(val id: String, val tag: String, val name: String)
@@ -39,6 +39,27 @@ object EffectCatalog {
                     EffectPreset("chaos", "PREDEFINIÇÃO · INTENSO", "Caos total")
                 ),
                 icon = EffectIconKind.RANDOM_OFFSET
+            ),
+            EffectItem(
+                id = "scale_assist",
+                title = "Assistência de Escala",
+                english = "Scale Assist",
+                hint = "Escala extra por cima do Mover e Transformar",
+                description = "Aplica escala de camada adicional no topo da escala definida em Mover e Transformar.",
+                tags = listOf("Ajuste de Propriedade", "Hierarquia de Camadas", "Transformar"),
+                presets = emptyList(),
+                icon = EffectIconKind.SCALE_ASSIST
+            ),
+            EffectItem(
+                id = "raster_transform",
+                title = "Transformação Raster",
+                english = "Raster Transform",
+                hint = "Move, gira e escala depois dos outros efeitos",
+                description = "Dimensiona, gira ou desloca a camada, da mesma forma que Move e Transforma, mas após a " +
+                    "rasterização e a aplicação de quaisquer efeitos anteriores, permite que a saída dos efeitos seja transformada.",
+                tags = listOf("Raster", "Transformar"),
+                presets = emptyList(),
+                icon = EffectIconKind.RASTER_TRANSFORM
             )
         )
     )

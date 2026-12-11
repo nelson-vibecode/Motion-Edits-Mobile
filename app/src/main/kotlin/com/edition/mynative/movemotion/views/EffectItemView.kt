@@ -131,6 +131,8 @@ class EffectItemView(context: Context, val item: EffectItem) : View(context) {
         c.drawRoundRect(bounds, round, round, edge)
 
         if (item.icon == EffectIconKind.RANDOM_OFFSET) drawRandomOffset(c)
+        if (item.icon == EffectIconKind.SCALE_ASSIST) drawScaleAssist(c)
+        if (item.icon == EffectIconKind.RASTER_TRANSFORM) drawRasterTransform(c)
 
         titleLayout?.let { tl ->
             c.save()
@@ -138,6 +140,51 @@ class EffectItemView(context: Context, val item: EffectItem) : View(context) {
             tl.draw(c)
             c.restore()
         }
+    }
+
+    /** Ícone da Transformação Raster: o quadrado gira e passeia, deixando o contorno pontilhado do lugar original. */
+    private fun drawRasterTransform(c: Canvas) {
+        val k = 0.5f + 0.5f * sin(t * 6.283f)
+        val r = sq * 0.22f
+        line.pathEffect = DashPathEffect(floatArrayOf(3f * d, 4f * d), 0f)
+        line.strokeWidth = 1f * d
+        line.color = 0x88FFFFFF.toInt()
+        rect.set(cx - sq / 2f, cy - sq / 2f, cx + sq / 2f, cy + sq / 2f)
+        c.drawRoundRect(rect, r, r, line)
+        line.pathEffect = null
+        c.save()
+        c.translate(sq * 0.18f * k, -sq * 0.10f * k)
+        c.rotate(35f * k, cx, cy)
+        rect.set(cx - sq / 2f, cy - sq / 2f, cx + sq / 2f, cy + sq / 2f)
+        glowStroke(c, rect, r, 0xFFFF5BBE.toInt(), 0.9f)
+        fill.shader = frontShader
+        c.drawRoundRect(rect, r, r, fill)
+        fill.shader = null
+        line.strokeWidth = 1.4f * d
+        line.color = 0xAAFFFFFF.toInt()
+        c.drawRoundRect(rect, r, r, line)
+        c.restore()
+    }
+
+    /** Ícone da Assistência de Escala: o quadrado pulsa e um contorno pontilhado mostra o tamanho original. */
+    private fun drawScaleAssist(c: Canvas) {
+        val k = 0.5f + 0.5f * sin(t * 6.283f)
+        val s = sq * (0.8f + 0.55f * k)
+        val r = sq * 0.22f
+        line.pathEffect = DashPathEffect(floatArrayOf(3f * d, 4f * d), 0f)
+        line.strokeWidth = 1f * d
+        line.color = 0x88FFFFFF.toInt()
+        rect.set(cx - sq / 2f, cy - sq / 2f, cx + sq / 2f, cy + sq / 2f)
+        c.drawRoundRect(rect, r, r, line)
+        line.pathEffect = null
+        rect.set(cx - s / 2f, cy - s / 2f, cx + s / 2f, cy + s / 2f)
+        glowStroke(c, rect, r, 0xFF3CE0FF.toInt(), 0.9f)
+        fill.shader = frontShader
+        c.drawRoundRect(rect, r, r, fill)
+        fill.shader = null
+        line.strokeWidth = 1.4f * d
+        line.color = 0xAAFFFFFF.toInt()
+        c.drawRoundRect(rect, r, r, line)
     }
 
     private fun drawRandomOffset(c: Canvas) {

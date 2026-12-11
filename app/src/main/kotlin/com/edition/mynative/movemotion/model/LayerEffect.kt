@@ -1,7 +1,13 @@
 package com.edition.mynative.movemotion
 
+/** Qualquer keyframe com curva (o editor de curvas usa os dois tipos: das ferramentas e dos efeitos). */
+interface CurveKey {
+    val t: Float
+    val curve: FloatArray
+}
+
 /** Keyframe de UMA propriedade de um efeito. [t] é relativo ao início da camada; [curve] vale até o próximo keyframe. */
-class EffKey(var t: Float, var v: Float, var curve: FloatArray = Curves.fromLegacy(1))
+class EffKey(override var t: Float, var v: Float, override var curve: FloatArray = Curves.fromLegacy(1)) : CurveKey
 
 /**
  * Um efeito aplicado a uma camada: qual efeito ([id]), se está ligado, os valores das propriedades e os

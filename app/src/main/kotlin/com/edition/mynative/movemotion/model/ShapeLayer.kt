@@ -7,7 +7,7 @@ enum class LayerKind { SHAPE, TEXT, IMAGE, VIDEO, AUDIO, GROUP }
 
 /** Estado de transformação num instante, em segundos RELATIVOS ao início do clipe. */
 class Keyframe(
-    val t: Float,
+    override val t: Float,
     val x: Float,
     val y: Float,
     val w: Float,
@@ -20,10 +20,10 @@ class Keyframe(
     val skewX: Float = 0f,
     val skewY: Float = 0f,
     /** Curva do trecho que COMEÇA neste keyframe (até o próximo): [x1, y1, x2, y2]. */
-    val curve: FloatArray = Curves.LINEAR,
+    override val curve: FloatArray = Curves.LINEAR,
     /** Curvar (Pivot Tail): ângulo da dobra em graus; anima junto com a sala Girar. */
     val bend: Float = 0f
-) {
+) : CurveKey {
     /** Mesmo estado em outro instante. */
     fun at(newT: Float) =
         Keyframe(newT, x, y, w, h, rotation, opacity, z, rotX, rotY, skewX, skewY, curve.copyOf(), bend)
@@ -479,22 +479,41 @@ class ShapeLayer(
     fun sourceTime(time: Float): Float = srcStart + (time - start) * speed
 
     fun toSnap(source: MediaSource?, fillBmp: Bitmap? = null, group: GroupSnap? = null): LayerSnap {
-        // efeitos de movimento (ex.: deslocamento aleatório) somam um desvio à posição só no desenho
-        val off = FloatArray(2)
-        if (effects.isNotEmpty()) EffectRegistry.offset(effects, fxTime, start, off)
-        return buildSnap(source, fillBmp, group, off[0], off[1])
+        // efeitos de cópia (Transformação Raster): a camada original fica no lugar, desenhada antes da cópia
+        val ghost = if (EffectRegistry.hasGhost(effects)) snapFor(source, fillBmp, group, null, true) else null
+        return snapFor(source, fillBmp, group, ghost, false)
     }
 
-    private fun buildSnap(source: MediaSource?, fillBmp: Bitmap?, group: GroupSnap?, fxDx: Float, fxDy: Float) = LayerSnap(
+    private fun snapFor(source: MediaSource?, fillBmp: Bitmap?, group: GroupSnap?, ghost: LayerSnap?, original: Boolean): LayerSnap {
+        val effects = if (original) EffectRegistry.forOriginal(this.effects) else this.effects
+        // efeitos de movimento (ex.: deslocamento aleatório) somam um desvio à posição só no desenho
+        val off = FloatArray(2)
+        val sc = floatArrayOf(1f, 1f)
+        var fxRot = 0f
+        val op = floatArrayOf(1f, 1f)
+        if (effects.isNotEmpty()) {
+            fxRot = EffectRegistry.rotationOf(effects, fxTime, start)
+            EffectRegistry.opacityOf(effects, fxTime, start, op)
+            EffectRegistry.offset(effects, fxTime, start, off)
+            EffectRegistry.scaleOf(effects, fxTime, start, sc)
+        }
+        val origA = if (original) EffectRegistry.originalOpacityOf(this.effects, fxTime, start) else 1f
+        return buildSnap(source, fillBmp, group, off[0], off[1], sc[0], sc[1], fxRot, op[0] * origA, op[1], ghost)
+    }
+
+    private fun buildSnap(
+        source: MediaSource?, fillBmp: Bitmap?, group: GroupSnap?,
+        fxDx: Float, fxDy: Float, fxSx: Float, fxSy: Float, fxRot: Float, fxA: Float, fxF: Float, ghost: LayerSnap?
+    ) = LayerSnap(
         type = type,
-        // Tamanho (%) escala a forma em torno do centro, sem limite de 100 e sem redesenhar
-        x = x + w / 2f - w * sp[ShapeParams.SIZE_X] / 200f + fxDx,
-        y = y + h / 2f - h * sp[ShapeParams.SIZE_Y] / 200f + fxDy,
-        w = w * sp[ShapeParams.SIZE_X] / 100f,
-        h = h * sp[ShapeParams.SIZE_Y] / 100f,
+        // Tamanho (%) e escala dos efeitos mudam a forma em torno do centro, sem redesenhar
+        x = x + w / 2f - w * sp[ShapeParams.SIZE_X] * fxSx / 200f + fxDx,
+        y = y + h / 2f - h * sp[ShapeParams.SIZE_Y] * fxSy / 200f + fxDy,
+        w = w * sp[ShapeParams.SIZE_X] * fxSx / 100f,
+        h = h * sp[ShapeParams.SIZE_Y] * fxSy / 100f,
         color = color,
-        opacity = opacity, borderColor = borderColor, borderWidth = borderWidth,
-        rotation = rotation, source = source,
+        opacity = opacity * fxA, borderColor = borderColor, borderWidth = borderWidth,
+        rotation = rotation + fxRot, source = source,
         z = z, rotX = rotX, rotY = rotY, skewX = skewX, skewY = skewY,
         adjB = fx[Fx.BRIGHTNESS] - 0.5f,
         adjC = fx[Fx.CONTRAST] * 2f,
@@ -507,10 +526,11 @@ class ShapeLayer(
         sp = sp.copyOf(),
         fillMode = fillMode, color2 = gradColor, gradAngle = gradAngle, gradRadial = gradRadial,
         fillBmp = fillBmp, fillId = (fillUri?.hashCode() ?: 0).toLong(), fillFit = fillFit,
-        fillAlpha = fillAlpha,
+        fillAlpha = fillAlpha * fxF,
         group = group,
         bend = bend, pivotX = pivotX, pivotY = pivotY, pivot2X = pivot2X, pivot2Y = pivot2Y,
-        media = kind == LayerKind.IMAGE || kind == LayerKind.VIDEO
+        media = kind == LayerKind.IMAGE || kind == LayerKind.VIDEO,
+        ghost = ghost
     )
 }
 

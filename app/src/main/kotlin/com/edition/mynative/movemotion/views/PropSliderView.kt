@@ -110,6 +110,10 @@ class PropSliderView(context: Context, private val spec: ParamSpec) : LinearLayo
     /** Marca visual: 0 sem keyframe, 1 animado, 2 keyframe neste instante. */
     fun setKeyState(state: Int, selected: Boolean) {
         label.setTextColor(if (selected) 0xFF3DDC97.toInt() else 0xFFFFFFFF.toInt())
+        label.background = if (selected) android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 14f * d
+            setColor(0xFF14151F.toInt())
+        } else resources.getDrawable(R.drawable.bg_field, null)
         label.text = when (state) { 2 -> "◆ " + spec.label; 1 -> "◇ " + spec.label; else -> spec.label }
     }
 
