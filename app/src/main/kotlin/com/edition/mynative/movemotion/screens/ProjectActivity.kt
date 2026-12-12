@@ -137,6 +137,9 @@ class ProjectActivity : AppCompatActivity() {
             if (lastFrameNanos != 0L) {
                 quality.onFrame((frameTimeNanos - lastFrameNanos) / 1_000_000f, SystemClock.uptimeMillis())
                 EffectRegistry.qualityLevel = quality.level()
+                binding.player.setRenderScale(
+                    if (com.edition.mynative.movemotion.engine.FxSettings.adaptiveRes) quality.renderScale() else 1f
+                )
                 val side = quality.side(userSide)
                 if (hub.previewSide != side) hub.previewSide = side
                 val dt = ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceAtMost(0.1f)
@@ -2264,6 +2267,8 @@ class ProjectActivity : AppCompatActivity() {
     }
 
     /** Vai para o instante [t]: atualiza régua, timecode, clipes e o quadro do player. */
+    private var lastTimecodeFrame = -1
+
     private fun setTime(t: Float) {
         val total = totalDuration()
         // a agulha pode passar do fim do último clipe (espaço livre); só não fica abaixo de 0
@@ -2273,10 +2278,13 @@ class ProjectActivity : AppCompatActivity() {
         requestVideoFrames()
         binding.ruler.duration = total
         binding.ruler.time = time
-        binding.txtTimecode.text = formatTimecode(time)
+        val tcFrame = (time * project.fps.coerceAtLeast(1)).toInt()
+        if (tcFrame != lastTimecodeFrame) {
+            lastTimecodeFrame = tcFrame
+            binding.txtTimecode.text = formatTimecode(time)
+        }
         updateClipOffsets()
-        pushFrame()
-        binding.composition.invalidate()
+        pushFrame() // já invalida a moldura de seleção (composition)
         if (::transform.isInitialized && transform.isOpen) transform.refresh()
         if (::curve.isInitialized && curve.isOpen) curve.refresh()
         if (::shapeEdit.isInitialized && shapeEdit.isOpen) shapeEdit.refresh()
@@ -2352,6 +2360,7 @@ class ProjectActivity : AppCompatActivity() {
 
     private fun pause() {
         EffectRegistry.qualityLevel = 0 // parado: desfoque de movimento com qualidade total
+        if (_binding != null) binding.player.setRenderScale(1f) // parado: desenho volta ao tamanho escolhido
         if (!playing) return
         playing = false
         Choreographer.getInstance().removeFrameCallback(frameCallback)
@@ -2366,6 +2375,8 @@ class ProjectActivity : AppCompatActivity() {
     }
 
     /** Cada barra de clipe corre com o tempo; só muda translationX (sem novo layout). */
+    private val barsInside = HashSet<View>()
+
     private fun updateClipOffsets() {
         val cx = binding.ruler.width / 2f
         val pps = binding.ruler.pixelsPerSecond
@@ -2381,6 +2392,7 @@ class ProjectActivity : AppCompatActivity() {
         updateGroupBounds()
         list.removeAllViews()
         clipBars.clear()
+        barsInside.clear()
         binding.clipScroll.visibility = if (layers.isEmpty()) View.GONE else View.VISIBLE
         binding.txtEmptyHint.visibility = if (layers.isEmpty()) View.VISIBLE else View.GONE
         val pps = binding.ruler.pixelsPerSecond

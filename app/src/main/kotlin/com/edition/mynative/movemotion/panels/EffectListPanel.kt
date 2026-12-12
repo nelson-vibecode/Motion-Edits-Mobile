@@ -443,6 +443,21 @@ object EffectCatalogTitles {
         "raster_transform" -> "Transformação Raster"
         "oscillate" -> "Oscilar"
         "motion_blur" -> "Desfoque de movimento"
+        "tile_shift" -> "Mudar a peça"
+        "circular_ripple" -> "Ondulação circular"
+        "pinch_bulge" -> "Pinçar/saliências"
+        "inner_pinch_bulge" -> "Pitada/Dilatação interna"
+        "pixelate" -> "Pixelate"
+        "swirl" -> "Redemoinho"
+        "squeeze" -> "Apertar"
+        "tiles" -> "Azulejos"
+        "kaleidoscope" -> "Caleidoscópio"
+        "polar_coordinates" -> "Coordenadas polares"
+        "wave_warp" -> "Curvatura da onda"
+        "turbulent_displace" -> "Deslocamento turbulento"
+        "mirror" -> "Espelhar"
+        "tile_rotate" -> "Girar a peça"
+        "fractal_warp" -> "Curvatura do Fractal"
         else -> id
     }
 }

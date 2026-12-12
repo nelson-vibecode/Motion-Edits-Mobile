@@ -1,7 +1,7 @@
 package com.edition.mynative.movemotion
 
 /** Desenho do ícone de um efeito (cada um é desenhado em código, no estilo neon da tela de efeitos). */
-enum class EffectIconKind { RANDOM_OFFSET, SCALE_ASSIST, RASTER_TRANSFORM, OSCILLATE, MOTION_BLUR }
+enum class EffectIconKind { RANDOM_OFFSET, SCALE_ASSIST, RASTER_TRANSFORM, OSCILLATE, MOTION_BLUR, WARP }
 
 /** Uma predefinição pronta de um efeito (aparece na lista do pop-up, com estrela de favorito). */
 class EffectPreset(val id: String, val tag: String, val name: String)
@@ -70,6 +70,158 @@ object EffectCatalog {
                 tags = listOf("Agitação", "Ajuste de Propriedade", "Automático"),
                 presets = emptyList(),
                 icon = EffectIconKind.OSCILLATE
+            )
+        ),
+        EffectCategory.DISTORT to listOf(
+            EffectItem(
+                id = "tile_shift",
+                title = "Mudar a peça",
+                english = "Tile Shift",
+                hint = "Desloca blocos, estilo glitch",
+                description = "Divide a imagem em blocos e desloca cada um para um lado sorteado, como um defeito de vídeo.",
+                tags = listOf("Glitch", "Blocos", "Automático"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "circular_ripple",
+                title = "Ondulação circular",
+                english = "Circular Ripple",
+                hint = "Ondas saindo de um ponto",
+                description = "Ondas circulares que se espalham a partir de um ponto, como uma gota caindo na água.",
+                tags = listOf("Onda", "Água", "Automático"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "pinch_bulge",
+                title = "Pinçar/saliências",
+                english = "Pinch/Bulge",
+                hint = "Estufa ou aperta como lente",
+                description = "Estufa (positivo) ou aperta (negativo) a imagem em volta de um ponto.",
+                tags = listOf("Lente", "Deformar"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "inner_pinch_bulge",
+                title = "Pitada/Dilatação interna",
+                english = "Inner Pinch/Bulge",
+                hint = "Lupa redonda dentro do círculo",
+                description = "Amplia ou encolhe só o que está dentro de um círculo, como uma lupa.",
+                tags = listOf("Lente", "Deformar"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "pixelate",
+                title = "Pixelate",
+                english = "Pixelate",
+                hint = "Vira blocos quadrados",
+                description = "Transforma a imagem em blocos quadrados de cor única.",
+                tags = listOf("Pixel", "Mosaico"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "swirl",
+                title = "Redemoinho",
+                english = "Swirl",
+                hint = "Torce em espiral",
+                description = "Gira a imagem em espiral em volta de um ponto: forte no centro, some na borda do raio.",
+                tags = listOf("Espiral", "Giro"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "squeeze",
+                title = "Apertar",
+                english = "Squeeze",
+                hint = "Curva as bordas para dentro",
+                description = "Comprime a imagem no meio, curvando as bordas para dentro ou para fora.",
+                tags = listOf("Lente", "Deformar"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "tiles",
+                title = "Azulejos",
+                english = "Tiles",
+                hint = "Repete como ladrilhos",
+                description = "Repete a imagem inteira em ladrilhos, com tamanho, ângulo e espelhamento.",
+                tags = listOf("Repetir", "Padrão"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "kaleidoscope",
+                title = "Caleidoscópio",
+                english = "Kaleidoscope",
+                hint = "Fatias espelhadas em círculo",
+                description = "Repete uma fatia da imagem em volta de um ponto, com espelhos, formando um padrão.",
+                tags = listOf("Espelho", "Padrão"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "polar_coordinates",
+                title = "Coordenadas polares",
+                english = "Polar Coordinates",
+                hint = "Retângulo vira círculo",
+                description = "Converte a imagem de retângulo para círculo, ou o contrário.",
+                tags = listOf("Círculo", "Deformar"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "wave_warp",
+                title = "Curvatura da onda",
+                english = "Wave Warp",
+                hint = "Ondula como uma bandeira",
+                description = "Ondula a imagem com ondas de seno, triângulo ou dente de serra, em qualquer direção.",
+                tags = listOf("Onda", "Automático"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "turbulent_displace",
+                title = "Deslocamento turbulento",
+                english = "Turbulent Displace",
+                hint = "Empurra com ruído, como fumaça",
+                description = "Empurra os pixels com um ruído que muda sozinho, como fumaça ou água em movimento.",
+                tags = listOf("Ruído", "Automático"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "mirror",
+                title = "Espelhar",
+                english = "Mirror",
+                hint = "Reflete um lado no outro",
+                description = "Reflete um lado da imagem sobre o outro, a partir de uma linha com centro e ângulo.",
+                tags = listOf("Espelho"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "tile_rotate",
+                title = "Girar a peça",
+                english = "Tile Rotate",
+                hint = "Gira o conteúdo de cada bloco",
+                description = "Divide a imagem em blocos e gira o conteúdo de cada um, com ângulos sorteados se quiser.",
+                tags = listOf("Blocos", "Giro"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "fractal_warp",
+                title = "Curvatura do Fractal",
+                english = "Fractal Warp",
+                hint = "Dobras cada vez menores",
+                description = "Dobra a imagem várias vezes em ondas cada vez menores, formando um desenho orgânico.",
+                tags = listOf("Ruído", "Automático"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
             )
         ),
         EffectCategory.BLUR to listOf(

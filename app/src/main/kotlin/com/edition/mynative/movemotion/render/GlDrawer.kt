@@ -49,6 +49,13 @@ class GlDrawer {
     private var uRimCol = 0
     private var uRimR = 0
     private var uGrow = 0
+    private var uWA = -1
+    private var uWB = -1
+    private var uWC = -1
+    private var uQuad = -1
+    private var uWFlip = -1
+    private var warpWasOn = false
+    private val warpZero = FloatArray(12)
 
     /** Textura da mídia usada como máscara do preenchimento (0 = sem máscara). Vale só para o próximo desenho. */
     private var maskTex = 0
@@ -145,6 +152,11 @@ class GlDrawer {
         uRimR = GLES20.glGetUniformLocation(program, "uRimR")
         uGrow = GLES20.glGetUniformLocation(program, "uGrow")
         uZ = GLES20.glGetUniformLocation(program, "uZ")
+        uWA = GLES20.glGetUniformLocation(program, "uWA[0]")
+        uWB = GLES20.glGetUniformLocation(program, "uWB[0]")
+        uWC = GLES20.glGetUniformLocation(program, "uWC[0]")
+        uQuad = GLES20.glGetUniformLocation(program, "uQuad")
+        uWFlip = GLES20.glGetUniformLocation(program, "uWFlip")
         return true
     }
 
@@ -252,6 +264,19 @@ class GlDrawer {
         val alpha = if (l.source is TextSource) l.opacity * l.fillAlpha else l.opacity
         GLES20.glUniform1f(uAlpha, alpha.coerceIn(0f, 1f))
         GLES20.glUniform1f(uFlip, flip)
+        // distorção (categoria Distorção): só na camada em si, nunca no contorno (que usa quad maior)
+        val wp = l.warp
+        if (warpOk && wp != null && growX == 1f && growY == 1f && wp.size >= 36) {
+            GLES20.glUniform4fv(uWA, 3, wp, 0)
+            GLES20.glUniform4fv(uWB, 3, wp, 12)
+            GLES20.glUniform4fv(uWC, 3, wp, 24)
+            GLES20.glUniform2f(uQuad, l.w * width, l.h * height)
+            GLES20.glUniform1f(uWFlip, flip)
+            warpWasOn = true
+        } else if (warpWasOn && warpOk) {
+            GLES20.glUniform4fv(uWA, 3, warpZero, 0)
+            warpWasOn = false
+        }
         if (maskTex != 0) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTex)
@@ -613,22 +638,32 @@ class GlDrawer {
 
     private fun buildProgram(): Int {
         val vs = compile(GLES20.GL_VERTEX_SHADER, VERTEX)
-        val fs = compile(GLES20.GL_FRAGMENT_SHADER, FRAGMENT)
-        if (vs == 0 || fs == 0) return 0
-        val p = GLES20.glCreateProgram()
-        GLES20.glAttachShader(p, vs)
-        GLES20.glAttachShader(p, fs)
-        GLES20.glLinkProgram(p)
-        GLES20.glDeleteShader(vs)
-        GLES20.glDeleteShader(fs)
-        val ok = IntArray(1)
-        GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
-        if (ok[0] == 0) {
+        if (vs == 0) return 0
+        // primeiro com distorção; se o aparelho recusar o shader (compilar ou ligar), cai para a versão sem
+        // distorção: o resto do desenho continua igual
+        for (warp in booleanArrayOf(true, false)) {
+            val fs = compile(GLES20.GL_FRAGMENT_SHADER, (if (warp) "#define MM_WARP\n" else "") + FRAGMENT)
+            if (fs == 0) continue
+            val p = GLES20.glCreateProgram()
+            GLES20.glAttachShader(p, vs)
+            GLES20.glAttachShader(p, fs)
+            GLES20.glLinkProgram(p)
+            GLES20.glDeleteShader(fs)
+            val ok = IntArray(1)
+            GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
+            if (ok[0] != 0) {
+                GLES20.glDeleteShader(vs)
+                warpOk = warp
+                return p
+            }
             GLES20.glDeleteProgram(p)
-            return 0
         }
-        return p
+        GLES20.glDeleteShader(vs)
+        return 0
     }
+
+    /** O shader com distorção compilou neste aparelho. */
+    private var warpOk = false
 
     private var npotChecked = false
     private var npotOk = false
@@ -960,7 +995,11 @@ class GlDrawer {
         """
 
         const val FRAGMENT = """
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            precision highp float;
+            #else
             precision mediump float;
+            #endif
             varying vec2 vTex;
             uniform sampler2D uTex;
             uniform sampler2D uMask;
@@ -971,8 +1010,221 @@ class GlDrawer {
             uniform float uAlpha;
             uniform vec4 uAdj;  // brilho (soma), contraste, saturação, sépia
             uniform vec4 uFx;   // inverter, desfoque, pixelizar (células), vinheta
+            #ifdef MM_WARP
+            uniform vec4 uWA[3];  // distorção: por slot (até 3 efeitos): tipo, p0, p1, p2
+            uniform vec4 uWB[3];  // p3..p6
+            uniform vec4 uWC[3];  // p7..p10
+            uniform vec2 uQuad;   // tamanho da camada na tela (px)
+            uniform float uWFlip; // 1 = textura de quadro fora da tela (nasce de ponta-cabeça)
+            const float PI = 3.14159265;
+            const float TAU = 6.28318531;
+            float gMask;
+
+            vec2 rot2(vec2 p, float a) {
+                float c = cos(a);
+                float s = sin(a);
+                return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+            }
+
+            vec2 hash22(vec2 p) {
+                vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+                p3 += dot(p3, p3.yzx + 33.33);
+                return fract((p3.xx + p3.yz) * p3.zy);
+            }
+
+            // ruído de gradientes que giram com o tempo (cs = cos, sen da "evolução"): muda suave, sem pular
+            float gnoise(vec2 p, vec2 cs) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+                vec2 g = hash22(i) * 2.0 - 1.0;
+                float a = dot(vec2(g.x * cs.x - g.y * cs.y, g.x * cs.y + g.y * cs.x), f);
+                g = hash22(i + vec2(1.0, 0.0)) * 2.0 - 1.0;
+                float b = dot(vec2(g.x * cs.x - g.y * cs.y, g.x * cs.y + g.y * cs.x), f - vec2(1.0, 0.0));
+                g = hash22(i + vec2(0.0, 1.0)) * 2.0 - 1.0;
+                float c = dot(vec2(g.x * cs.x - g.y * cs.y, g.x * cs.y + g.y * cs.x), f - vec2(0.0, 1.0));
+                g = hash22(i + vec2(1.0, 1.0)) * 2.0 - 1.0;
+                float d = dot(vec2(g.x * cs.x - g.y * cs.y, g.x * cs.y + g.y * cs.x), f - vec2(1.0, 1.0));
+                return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+            }
+
+            // P: ponto da camada em unidades do menor lado (centro = 0,0). Devolve de onde ler a textura.
+            vec2 warpOne(vec2 P, vec4 A, vec4 B, vec4 C, vec2 sc) {
+                float k = A.x;
+                vec2 c0 = (A.yz - 0.5) * sc;
+                if (k < 1.5) {
+                    // 1 ONDA: A=(k, ângulo, largura, altura) B=(fase, tipo, fixar bordas)
+                    vec2 dir = vec2(cos(A.y), sin(A.y));
+                    float x = dot(P, dir) / A.z - B.x;
+                    float w;
+                    if (B.y < 0.5) w = sin(TAU * x);
+                    else if (B.y < 1.5) w = abs(fract(x - 0.25) * 4.0 - 2.0) - 1.0;
+                    else w = fract(x) * 2.0 - 1.0;
+                    float amp = A.w;
+                    if (B.z > 0.5) {
+                        vec2 uv = P / sc + 0.5;
+                        float e = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+                        amp *= smoothstep(0.0, 0.12, e);
+                    }
+                    return P + vec2(-dir.y, dir.x) * (amp * w);
+                } else if (k < 2.5) {
+                    // 2 ONDULAÇÃO CIRCULAR: A=(k, cx, cy, altura) B=(largura, fase, raio, atenuação)
+                    vec2 d = P - c0;
+                    float r = length(d);
+                    if (r < 0.00001) return P;
+                    float w = sin(TAU * (r / B.x - B.y));
+                    float fall = smoothstep(0.0, B.x * 0.5, r) * exp(-B.w * r);
+                    if (B.z > 0.0) fall *= 1.0 - smoothstep(0.0, B.z, r);
+                    return P + d / r * (A.w * w * fall);
+                } else if (k < 3.5) {
+                    // 3 REDEMOINHO: A=(k, cx, cy, raio) B=(ângulo)
+                    vec2 d = P - c0;
+                    float t = clamp(1.0 - length(d) / A.w, 0.0, 1.0);
+                    return c0 + rot2(d, -B.x * t * t * (3.0 - 2.0 * t));
+                } else if (k < 4.5) {
+                    // 4 PINÇAR/SALIÊNCIAS: A=(k, cx, cy, raio) B=(quantidade -1..1)
+                    vec2 d = P - c0;
+                    float len = length(d);
+                    float r = len / A.w;
+                    if (r >= 1.0 || len < 0.00001) return P;
+                    return c0 + d * (pow(r, 1.0 + B.x) / r);
+                } else if (k < 5.5) {
+                    // 5 PITADA/DILATAÇÃO INTERNA: A=(k, cx, cy, raio) B=(ampliação, suavidade da borda)
+                    vec2 d = P - c0;
+                    float r = length(d) / A.w;
+                    if (r >= 1.0) return P;
+                    float w = B.y > 0.0 ? smoothstep(1.0 - B.y, 1.0, r) : 0.0;
+                    return c0 + mix(d / B.x, d, w);
+                } else if (k < 6.5) {
+                    // 6 APERTAR: A=(k, eixo, quantidade, centro)
+                    vec2 uv = P / sc + 0.5;
+                    if (A.y < 0.5) {
+                        float x = uv.x * 2.0 - 1.0;
+                        float s = 1.0 + A.z * (1.0 - x * x);
+                        float cy = (A.w - 0.5) * sc.y;
+                        return vec2(P.x, cy + (P.y - cy) * s);
+                    }
+                    float y = uv.y * 2.0 - 1.0;
+                    float s2 = 1.0 + A.z * (1.0 - y * y);
+                    float cx = (A.w - 0.5) * sc.x;
+                    return vec2(cx + (P.x - cx) * s2, P.y);
+                } else if (k < 7.5) {
+                    // 7 PIXELATE: A=(k, largura, altura) em unidades do menor lado
+                    vec2 uv = P / sc + 0.5;
+                    vec2 cell = vec2(A.y, A.z) / sc;
+                    uv = (floor(uv / cell) + 0.5) * cell;
+                    uv = min(uv, vec2(1.0) - 0.5 / uQuad);
+                    return (uv - 0.5) * sc;
+                } else if (k < 8.5) {
+                    // 8 DESLOCAMENTO TURBULENTO: A=(k, quantidade, tamanho, complexidade) B=(cos evol, sen evol, desl x, desl y) C=(semente, fixar)
+                    vec2 q = P / A.z + B.zw + vec2(C.x * 13.37, C.x * 7.91);
+                    vec2 sum = vec2(0.0);
+                    float amp = 1.0;
+                    float norm = 0.0;
+                    float fr = 1.0;
+                    for (int i = 0; i < 4; i++) {
+                        if (float(i) >= A.w) break;
+                        sum += amp * vec2(gnoise(q * fr, B.xy), gnoise(q * fr + 31.7, B.xy));
+                        norm += amp;
+                        amp *= 0.5;
+                        fr *= 2.0;
+                    }
+                    float f = 1.0;
+                    if (C.y > 0.5) {
+                        vec2 uv = P / sc + 0.5;
+                        float e = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+                        f = smoothstep(0.0, 0.12, e);
+                    }
+                    return P + sum / norm * (A.y * 1.6 * f);
+                } else if (k < 9.5) {
+                    // 9 ESPELHAR: A=(k, cx, cy, ângulo) B=(inverter lado)
+                    vec2 n = vec2(cos(A.w), sin(A.w));
+                    float dd = dot(P - c0, n);
+                    float s = B.x > 0.5 ? -1.0 : 1.0;
+                    if (dd * s < 0.0) P -= 2.0 * dd * n;
+                    return P;
+                } else if (k < 10.5) {
+                    // 10 CALEIDOSCÓPIO: A=(k, cx, cy, segmentos) B=(rotação, ângulo da fonte, zoom)
+                    vec2 d = P - c0;
+                    float r = length(d) / B.z;
+                    float seg = TAU / A.w;
+                    float a = mod(atan(d.y, d.x) - B.x, seg);
+                    a = abs(a - seg * 0.5) + B.y;
+                    return c0 + r * vec2(cos(a), sin(a));
+                } else if (k < 11.5) {
+                    // 11 COORDENADAS POLARES: A=(k, cx, cy, modo) B=(interpolação)
+                    vec2 uv0 = P / sc + 0.5;
+                    float Rm = 0.5 * length(sc);
+                    vec2 mapped;
+                    if (A.w < 0.5) {
+                        vec2 d = P - c0;
+                        mapped = vec2(atan(d.x, -d.y) / TAU + 0.5, length(d) / Rm);
+                    } else {
+                        float ang = (uv0.x - 0.5) * TAU;
+                        float rad = uv0.y * Rm;
+                        mapped = (c0 + rad * vec2(sin(ang), -cos(ang))) / sc + 0.5;
+                    }
+                    return (mix(uv0, mapped, B.x) - 0.5) * sc;
+                } else if (k < 12.5) {
+                    // 12 GIRAR A PEÇA: A=(k, bloco, ângulo, aleatoriedade) B=(semente)
+                    vec2 Q = P / A.y;
+                    vec2 cell = floor(Q);
+                    vec2 loc = fract(Q) - 0.5;
+                    float h = hash22(cell + B.x * 7.0).x * 2.0 - 1.0;
+                    loc = rot2(loc, A.z * mix(1.0, h, A.w));
+                    return (cell + 0.5 + loc) * A.y;
+                } else if (k < 13.5) {
+                    // 13 MUDAR A PEÇA: A=(k, largura, altura, deslocamento) B=(semente, densidade, passo, direção) C=(aleatoriedade da direção)
+                    vec2 cell = floor(P / vec2(A.y, A.z));
+                    vec2 h = hash22(cell + vec2(B.x * 3.7 + B.z * 11.3, B.x * 1.9 - B.z * 5.1));
+                    if (h.x > B.y) return P;
+                    vec2 h2 = hash22(cell + vec2(B.z * 17.0 + 5.5, B.x * 9.1 + 2.2));
+                    float a = B.w + C.x * (h2.x * 2.0 - 1.0) * PI;
+                    return P + vec2(cos(a), sin(a)) * (A.w * (h2.y * 2.0 - 1.0));
+                } else if (k < 14.5) {
+                    // 14 AZULEJOS: A=(k, tamanho, ângulo, espelhar) B=(desl x, desl y)
+                    vec2 Q = rot2(P, -A.z) / (A.y * sc) + 0.5 + B.xy;
+                    if (A.w > 0.5) Q = 1.0 - abs(1.0 - mod(Q, 2.0));
+                    else Q = fract(Q);
+                    return (Q - 0.5) * sc;
+                }
+                // 15 CURVATURA DO FRACTAL: A=(k, quantidade, tamanho, iterações) B=(fase)
+                float kf = TAU / A.z;
+                for (int i = 0; i < 4; i++) {
+                    if (float(i) >= A.w) break;
+                    float fi = float(i) + 1.0;
+                    vec2 o = vec2(sin(P.y * kf * fi + B.x * (1.0 + 0.37 * fi)), cos(P.x * kf * fi + B.x * (1.3 + 0.23 * fi)));
+                    P += o * (A.y / fi);
+                }
+                return P;
+            }
+
+            // uv da camada (origem no topo) -> uv de onde ler; gMask apaga o que veio de fora da camada
+            vec2 warpUV(vec2 uv) {
+                float m = min(uQuad.x, uQuad.y);
+                vec2 sc = uQuad / m;
+                vec2 P = (uv - 0.5) * sc;
+                for (int i = 0; i < 3; i++) {
+                    if (uWA[i].x < 0.5) break;
+                    P = warpOne(P, uWA[i], uWB[i], uWC[i], sc);
+                }
+                vec2 r = P / sc + 0.5;
+                vec2 e = clamp(r * uQuad + 0.5, 0.0, 1.0) * clamp((1.0 - r) * uQuad + 0.5, 0.0, 1.0);
+                gMask = e.x * e.y;
+                return r;
+            }
+            #endif
             void main() {
                 vec2 uv = vTex;
+                float wmask = 1.0;
+                #ifdef MM_WARP
+                if (uWA[0].x > 0.5) {
+                    // distorção (efeitos da categoria Distorção): trabalha no espaço da camada, sem o giro do quadro fora da tela
+                    vec2 lu = warpUV(vec2(vTex.x, mix(vTex.y, 1.0 - vTex.y, uWFlip)));
+                    uv = vec2(lu.x, mix(lu.y, 1.0 - lu.y, uWFlip));
+                    wmask = gMask;
+                }
+                #endif
                 if (uFx.z > 0.5) {
                     uv = (floor(uv * uFx.z) + 0.5) / uFx.z;
                 }
@@ -990,6 +1242,7 @@ class GlDrawer {
                     s += texture2D(uTex, uv + vec2(-r, -r));
                     c = s / 9.0;
                 }
+                c *= wmask;
                 if (uUseMask > 1.5) {
                     // contorno: maior opacidade da silhueta num anel em volta (uv da mídia; fora do quadro = vazio)
                     vec2 m0 = (vTex - 0.5) * uGrow + 0.5;

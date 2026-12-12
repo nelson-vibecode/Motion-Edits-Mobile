@@ -18,10 +18,14 @@ fun buildSnaps(
     snap: (ShapeLayer) -> LayerSnap?,
     parent: String? = null
 ): List<LayerSnap> {
+    // membros por grupo, montados uma vez por quadro (antes cada grupo varria a lista inteira)
+    val byGroup = HashMap<String, MutableList<ShapeLayer>>()
+    for (x in layers) x.groupId?.let { byGroup.getOrPut(it) { ArrayList() }.add(x) }
+
     fun one(l: ShapeLayer, depth: Int): LayerSnap? {
         if (l.kind != LayerKind.GROUP) return if (visible(l)) snap(l) else null
         if (depth >= MAX_GROUP_DEPTH || !visible(l)) return null
-        val members = layers.filter { it.groupId == l.id }
+        val members = byGroup[l.id] ?: return null
         if (members.isEmpty() || l.baseW <= 0f || l.baseH <= 0f) return null
         val maskLayer = if (l.maskMode > 0) members.last() else null
         val contentLayers = if (maskLayer != null) members.dropLast(1) else members

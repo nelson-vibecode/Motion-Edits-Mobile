@@ -18,7 +18,12 @@ import android.text.TextPaint
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.LinearInterpolator
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
@@ -135,6 +140,7 @@ class EffectItemView(context: Context, val item: EffectItem) : View(context) {
         if (item.icon == EffectIconKind.RASTER_TRANSFORM) drawRasterTransform(c)
         if (item.icon == EffectIconKind.OSCILLATE) drawOscillate(c)
         if (item.icon == EffectIconKind.MOTION_BLUR) drawMotionBlur(c)
+        if (item.icon == EffectIconKind.WARP) drawWarp(c)
 
         titleLayout?.let { tl ->
             c.save()
@@ -142,6 +148,134 @@ class EffectItemView(context: Context, val item: EffectItem) : View(context) {
             tl.draw(c)
             c.restore()
         }
+    }
+
+    private val warpPath = android.graphics.Path()
+    private var wx = 0f
+    private var wy = 0f
+
+    /**
+     * Ícone dos efeitos de Distorção: uma grade que se deforma do jeito do próprio efeito (as contas aqui são só
+     * uma versão simples para o desenho; o efeito de verdade roda no shader).
+     */
+    private fun drawWarp(c: Canvas) {
+        val half = sq * 0.62f
+        val n = 6
+        val steps = 14
+        val ph = t * 6.2832f
+        warpPath.reset()
+        for (dir in 0..1) for (i in 0..n) {
+            val a = -1f + 2f * i / n
+            for (j in 0..steps) {
+                val b = -1f + 2f * j / steps
+                warpMap(if (dir == 0) b else a, if (dir == 0) a else b, ph)
+                val px = cx + wx * half
+                val py = cy + wy * half
+                if (j == 0) warpPath.moveTo(px, py) else warpPath.lineTo(px, py)
+            }
+        }
+        line.pathEffect = null
+        line.strokeWidth = 5f * d
+        line.color = 0x2E3CE0FF
+        c.drawPath(warpPath, line)
+        line.strokeWidth = 1.5f * d
+        line.shader = frontShader
+        line.color = 0xFFFFFFFF.toInt()
+        c.drawPath(warpPath, line)
+        line.shader = null
+    }
+
+    private fun warpMap(x: Float, y: Float, ph: Float) {
+        var ox = x
+        var oy = y
+        val r = hypot(x, y)
+        when (item.id) {
+            "wave_warp" -> oy = y + 0.16f * sin(x * 4f + ph)
+            "circular_ripple" -> {
+                if (r > 0.0001f) {
+                    val o = 0.12f * sin(r * 9f - ph) * exp(-r * 0.7f)
+                    ox = x + x / r * o
+                    oy = y + y / r * o
+                }
+            }
+            "swirl" -> {
+                val k = (1f - r / 1.5f).coerceIn(0f, 1f)
+                val a = (2.4f + 1.2f * sin(ph)) * k * k
+                ox = x * cos(a) - y * sin(a)
+                oy = x * sin(a) + y * cos(a)
+            }
+            "pinch_bulge" -> {
+                val a = 0.7f * sin(ph)
+                val f = if (r < 1.2f) 1f + a * (1f - r * r / 1.44f) else 1f
+                ox = x * f; oy = y * f
+            }
+            "inner_pinch_bulge" -> {
+                val f = if (r < 0.65f) 1.5f + 0.4f * sin(ph) else 1f
+                ox = x * f; oy = y * f
+            }
+            "squeeze" -> oy = y * (1f - 0.55f * (0.5f + 0.5f * sin(ph)) * (1f - x * x))
+            "pixelate" -> {
+                val g = 3.5f + 1.5f * sin(ph)
+                ox = (floor(x * g) + 0.5f) / g
+                oy = (floor(y * g) + 0.5f) / g
+            }
+            "turbulent_displace" -> {
+                ox = x + 0.10f * sin(y * 3.1f + ph) * cos(x * 2.3f - ph * 0.7f)
+                oy = y + 0.10f * cos(x * 3.4f - ph) * sin(y * 2.1f + ph * 0.6f)
+            }
+            "mirror" -> {
+                val m = 0.5f * sin(ph)
+                ox = if (x < m) 2f * m - x else x
+            }
+            "kaleidoscope" -> {
+                val seg = 1.0472f
+                var a = atan2(y, x)
+                a = ((a % seg) + seg) % seg
+                a = abs(a - seg / 2f) + ph * 0.25f
+                ox = r * cos(a); oy = r * sin(a)
+            }
+            "polar_coordinates" -> {
+                val k = 0.5f + 0.5f * sin(ph)
+                val u = x * 3.1416f
+                val v = (y + 1f) / 2f
+                ox = x + (v * 1.1f * sin(u) - x) * k
+                oy = y + (-v * 1.1f * cos(u) - y) * k
+            }
+            "tile_rotate" -> {
+                val cxl = floor((x + 1f) * 1.5f).coerceIn(0f, 2f)
+                val cyl = floor((y + 1f) * 1.5f).coerceIn(0f, 2f)
+                val mx = -1f + (cxl + 0.5f) / 1.5f
+                val my = -1f + (cyl + 0.5f) / 1.5f
+                val a = 0.9f * sin(ph + cxl * 1.7f + cyl * 2.3f)
+                val lx = x - mx
+                val ly = y - my
+                ox = mx + lx * cos(a) - ly * sin(a)
+                oy = my + lx * sin(a) + ly * cos(a)
+            }
+            "tile_shift" -> {
+                val cyl = floor((y + 1f) * 2f).coerceIn(0f, 3f)
+                val step = floor(ph * 0.9f)
+                val h = sin(cyl * 12.9898f + step * 78.233f) * 43758.55f
+                val f = h - floor(h)
+                if (f < 0.55f) ox = x + (f * 3.6f - 1f) * 0.22f
+            }
+            "tiles" -> {
+                val a = 0.35f + 0.25f * sin(ph)
+                ox = (x * cos(a) - y * sin(a)) * 0.8f
+                oy = (x * sin(a) + y * cos(a)) * 0.8f
+            }
+            "fractal_warp" -> {
+                var px = x
+                var py = y
+                for (i in 1..3) {
+                    px += 0.08f / i * sin(py * 3.2f * i + ph)
+                    py += 0.08f / i * cos(px * 3.2f * i + ph * 1.3f)
+                }
+                ox = px; oy = py
+            }
+        }
+        wx = ox
+        wy = oy
     }
 
     /** Ícone do Desfoque de movimento: um quadrado correndo da esquerda para a direita, com rastro que some. */

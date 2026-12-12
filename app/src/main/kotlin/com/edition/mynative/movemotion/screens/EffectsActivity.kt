@@ -151,7 +151,14 @@ class EffectsActivity : AppCompatActivity() {
             }
         }.apply { visibility = android.view.View.GONE }
         val detailBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        detail.addView(detailBox, FrameLayout.LayoutParams(-1, -2))
+        // a página da categoria rola na vertical (categorias com muitos efeitos, como Distorção)
+        val detailScroll = ScrollView(this).apply {
+            clipToPadding = true
+            isVerticalScrollBarEnabled = false
+            overScrollMode = android.view.View.OVER_SCROLL_NEVER
+            addView(detailBox, FrameLayout.LayoutParams(-1, -2))
+        }
+        detail.addView(detailScroll, FrameLayout.LayoutParams(-1, -1))
         root.addView(detail, 2, FrameLayout.LayoutParams(-1, -1))
 
         val back = TextView(this).apply {
@@ -187,6 +194,7 @@ class EffectsActivity : AppCompatActivity() {
         /** Monta a página da categoria [cat] (cabeçalho, descrição, aviso e a fileira de pontos). */
         fun populate(cat: EffectCategory) {
             current = cat.ordinal
+            detailScroll.scrollTo(0, 0)
             detailBox.removeAllViews()
             val banner = EffectCategoryCard(this, cat)
             detailBox.addView(banner, LinearLayout.LayoutParams(-1, dp(150)).apply { setMargins(dp(4), 0, dp(4), dp(18)) })
@@ -307,7 +315,7 @@ class EffectsActivity : AppCompatActivity() {
             val bottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
             sheet.setBottomInset(bottom)
             scroll.setPadding(dp(10), top + dp(56) + dp(12), dp(10), bottom + dp(24))
-            detail.setPadding(dp(10), top + dp(56) + dp(12), dp(10), bottom + dp(24))
+            detailScroll.setPadding(dp(10), top + dp(56) + dp(12), dp(10), bottom + dp(24))
             insets
         }
 

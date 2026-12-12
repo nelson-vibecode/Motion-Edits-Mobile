@@ -40,11 +40,18 @@ interface EffectDef {
     val timeVarying: Boolean get() = false
     /** Opacidade (0..1) com que a camada original fica quando [keepsOriginal]. */
     fun originalOpacity(v: FloatArray, t: Float): Float = 1f
+    /**
+     * Efeitos de Distorção: preenche [out] (12 valores: tipo do shader, depois os parâmetros já convertidos) e
+     * devolve true. O deslocamento dos pixels é feito na GPU (ver GlDrawer). Os demais efeitos devolvem false.
+     */
+    fun warp(v: FloatArray, t: Float, out: FloatArray): Boolean = false
 }
 
 /** Lista de todos os efeitos. Cada categoria mora na própria subpasta de `efeitos/`. */
 object EffectRegistry {
-    private val all: Map<String, EffectDef> = listOf<EffectDef>(RandomOffsetEffect, ScaleAssistEffect, RasterTransformEffect, OscillateEffect, MotionBlurEffect).associateBy { it.id }
+    private val all: Map<String, EffectDef> = listOf<EffectDef>(RandomOffsetEffect, ScaleAssistEffect, RasterTransformEffect, OscillateEffect, MotionBlurEffect,
+        WaveWarpEffect, CircularRippleEffect, SwirlEffect, PinchBulgeEffect, InnerPinchBulgeEffect, SqueezeEffect, PixelateEffect, TurbulentDisplaceEffect, MirrorEffect, KaleidoscopeEffect, PolarCoordinatesEffect, TileRotateEffect, TileShiftEffect, TilesEffect, FractalWarpEffect
+    ).associateBy { it.id }
 
     fun get(id: String): EffectDef? = all[id]
 
@@ -65,6 +72,7 @@ object EffectRegistry {
     /** Verdadeiro na thread que exporta o vídeo: efeitos podem usar mais amostras (qualidade) que no preview. */
     val exporting: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
 
+    private val slotTmp = ThreadLocal.withInitial { FloatArray(12) }
     private val tmp = ThreadLocal.withInitial { FloatArray(2) }
     private val vals = ThreadLocal.withInitial { FloatArray(16) }
 
@@ -83,6 +91,33 @@ object EffectRegistry {
             out[0] += o[0] / 1000f
             out[1] += o[1] / 1000f * aspect
         }
+    }
+
+    /**
+     * Distorções ligadas de [effects] no instante [time], empacotadas para o shader: 3 vetores A, B, C de 3 slots
+     * (36 valores). Passam só os 3 primeiros efeitos de distorção. null = nenhuma.
+     */
+    fun warpsOf(effects: List<LayerEffect>, time: Float, start: Float): FloatArray? {
+        var res: FloatArray? = null
+        var n = 0
+        val rel = time - start
+        val v = vals.get()!!
+        val slot = slotTmp.get()!!
+        for (e in effects) {
+            if (!e.enabled || n >= 3) continue
+            val d = all[e.id] ?: continue
+            e.valuesAt(rel, v)
+            java.util.Arrays.fill(slot, 0f)
+            if (!d.warp(v, rel, slot)) continue
+            val r = res ?: FloatArray(36).also { res = it }
+            for (i in 0 until 4) {
+                r[n * 4 + i] = slot[i]
+                r[12 + n * 4 + i] = slot[4 + i]
+                r[24 + n * 4 + i] = slot[8 + i]
+            }
+            n++
+        }
+        return res
     }
 
     /** Algum efeito (fora o próprio desfoque de movimento) muda com o tempo: por relógio ou por keyframes. */

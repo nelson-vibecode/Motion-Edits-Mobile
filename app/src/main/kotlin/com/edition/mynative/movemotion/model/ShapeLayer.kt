@@ -509,12 +509,13 @@ class ShapeLayer(
             EffectRegistry.scaleOf(effects, fxTime, start, sc)
         }
         val origA = if (original) EffectRegistry.originalOpacityOf(this.effects, fxTime, start) else 1f
-        return buildSnap(source, fillBmp, group, off[0], off[1], sc[0], sc[1], fxRot, op[0] * origA * opMul, op[1], ghost, pre)
+        val warp = if (effects.isNotEmpty()) EffectRegistry.warpsOf(effects, fxTime, start) else null
+        return buildSnap(source, fillBmp, group, off[0], off[1], sc[0], sc[1], fxRot, op[0] * origA * opMul, op[1], ghost, pre, warp)
     }
 
     private fun buildSnap(
         source: MediaSource?, fillBmp: Bitmap?, group: GroupSnap?,
-        fxDx: Float, fxDy: Float, fxSx: Float, fxSy: Float, fxRot: Float, fxA: Float, fxF: Float, ghost: LayerSnap?, pre: List<LayerSnap>
+        fxDx: Float, fxDy: Float, fxSx: Float, fxSy: Float, fxRot: Float, fxA: Float, fxF: Float, ghost: LayerSnap?, pre: List<LayerSnap>, warp: FloatArray?
     ) = LayerSnap(
         type = type,
         // Tamanho (%) e escala dos efeitos mudam a forma em torno do centro, sem redesenhar
@@ -542,7 +543,8 @@ class ShapeLayer(
         bend = bend, pivotX = pivotX, pivotY = pivotY, pivot2X = pivot2X, pivot2Y = pivot2Y,
         media = kind == LayerKind.IMAGE || kind == LayerKind.VIDEO,
         ghost = ghost,
-        pre = pre
+        pre = pre,
+        warp = warp
     )
 }
 

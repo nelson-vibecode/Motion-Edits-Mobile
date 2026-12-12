@@ -69,7 +69,9 @@ class LayerSnap(
     /** Camada original deixada no lugar por efeitos de cópia (desenhada ANTES desta); ver buildSnaps. */
     val ghost: LayerSnap? = null,
     /** Cópias anteriores do desfoque de movimento (desenhadas antes desta, em ordem). */
-    val pre: List<LayerSnap> = emptyList()
+    val pre: List<LayerSnap> = emptyList(),
+    /** Distorção (efeitos de Distorção): até 3 efeitos empacotados (ver EffectRegistry.warpsOf); null = sem distorção. */
+    val warp: FloatArray? = null
 )
 
 /**
@@ -131,6 +133,17 @@ class EglPlayerView @JvmOverloads constructor(
      * Muda só o tamanho em que o preview é DESENHADO (o quadro fica menor e a tela o estica). Não mexe no
      * projeto, nas mídias nem na exportação.
      */
+    @Volatile
+    private var renderScale = 1f
+
+    /** Escala extra do desenho durante o play (1 = cheio). Só muda o tamanho do desenho, nunca o projeto. */
+    fun setRenderScale(s: Float) {
+        val v = s.coerceIn(0.3f, 1f)
+        if (Math.abs(v - renderScale) < 0.01f) return
+        renderScale = v
+        renderer?.applySize()
+    }
+
     fun setPreviewResolution(shortSide: Int) {
         previewShort = shortSide
         renderer?.applySize()
@@ -207,8 +220,9 @@ class EglPlayerView @JvmOverloads constructor(
             val p = previewShort
             var ew = vw
             var eh = vh
-            if (p > 0 && shortView > 0 && p < shortView) {
-                val k = p.toFloat() / shortView
+            val target = (if (p > 0 && p < shortView) p.toFloat() else shortView.toFloat()) * renderScale
+            if (shortView > 0 && target < shortView) {
+                val k = target / shortView
                 ew = Math.round(vw * k).coerceAtLeast(2)
                 eh = Math.round(vh * k).coerceAtLeast(2)
             }
@@ -249,6 +263,11 @@ class EglPlayerView @JvmOverloads constructor(
 
         override fun run() {
             try {
+                // o desenho é o caminho crítico do play: prioridade de tela, igual à do sistema
+                try {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
+                } catch (_: RuntimeException) {
+                }
                 applySize()
                 if (!initEgl()) return
                 while (running) {
@@ -317,13 +336,22 @@ class EglPlayerView @JvmOverloads constructor(
             eglSurface = EGL14.EGL_NO_SURFACE
         }
 
+        private val dim = IntArray(1)
+
         private fun drawFrame() {
+            // tamanho REAL do buffer em que se desenha agora. Quando a resolução muda (pausar, escala do play),
+            // o buffer novo só chega no próximo quadro: desenhar com o tamanho novo num buffer antigo dava um
+            // "zoom" de um quadro. Usando o tamanho do próprio buffer, o quadro sempre sai inteiro.
+            var dw = width
+            var dh = height
+            if (EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_WIDTH, dim, 0) && dim[0] > 0) dw = dim[0]
+            if (EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_HEIGHT, dim, 0) && dim[0] > 0) dh = dim[0]
             val w = warm
             if (w != null) {
                 warm = null
-                drawer.prewarm(w, width, height)
+                drawer.prewarm(w, dw, dh)
             }
-            drawer.draw(frame, width, height)
+            drawer.draw(frame, dw, dh)
             EGL14.eglSwapBuffers(display, eglSurface)
         }
     }

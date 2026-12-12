@@ -115,6 +115,30 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
+        // resolução adaptativa no play
+        body.addView(TextView(this).apply {
+            text = "Preview ao dar play"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(24), 0, 0)
+        })
+        body.addView(android.widget.Switch(this).apply {
+            text = "Reduzir pixels sozinho se engasgar"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            isChecked = FxSettings.adaptiveRes
+            setPadding(0, dp(10), 0, dp(4))
+            setOnCheckedChangeListener { _, on -> FxSettings.saveAdaptive(this@SettingsActivity, on) }
+        })
+        body.addView(TextView(this).apply {
+            text = "Só durante o play: se o aparelho não acompanhar, o preview desenha com menos pixels e " +
+                "volta à resolução escolhida ao pausar. Não muda o projeto nem a exportação. Desligado, " +
+                "o preview fica sempre na resolução que você escolheu."
+            setTextColor(Color.parseColor("#80FFFFFF"))
+            textSize = 12f
+        })
+
         val scroll = ScrollView(this).apply { addView(body) }
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)

@@ -21,10 +21,10 @@ class AdaptiveQuality(refreshRateHz: Float) {
     fun onFrame(deltaMs: Float, nowMs: Long) {
         if (deltaMs <= 0f || deltaMs > 500f) return // pausa ou salto: não conta
         load = load * 0.9f + (deltaMs / refreshMs) * 0.1f
-        if (load > 1.7f && level < SIDES.size - 1 && nowMs - lastChangeMs > 700) {
+        if (load > 1.35f && level < SIDES.size - 1 && nowMs - lastChangeMs > 700) {
             level++
             lastChangeMs = nowMs
-        } else if (load < 1.15f && level > 0 && nowMs - lastChangeMs > 4000) {
+        } else if (load < 1.12f && level > 0 && nowMs - lastChangeMs > 4000) {
             level--
             lastChangeMs = nowMs
         }
@@ -35,7 +35,11 @@ class AdaptiveQuality(refreshRateHz: Float) {
 
     fun level(): Int = level
 
+    /** Escala do desenho do preview (1 = cheio): desce nos degraus mais baixos para a GPU fraca acompanhar. */
+    fun renderScale(): Float = SCALES[level.coerceIn(0, SCALES.size - 1)]
+
     private companion object {
         val SIDES = intArrayOf(1920, 1280, 960, 640, 480)
+        val SCALES = floatArrayOf(1f, 1f, 0.85f, 0.7f, 0.55f)
     }
 }
