@@ -1,5 +1,9 @@
 # MoveMotion Lite
 
+<img width="720" height="720" alt="Novo projeto 5  43FD1F0" src="https://github.com/user-attachments/assets/0a0e0bc9-4a28-4738-a736-119245e6c58e" />
+
+
+
 Editor de vídeo e motion graphics para Android, feito para rodar direto no celular. Você monta cenas em camadas, anima com keyframes e curvas e exporta em MP4. Tudo funciona no aparelho, sem servidor e sem conta.
 
 > **Info** O projeto está em desenvolvimento ativo. Pode haver bugs e recursos incompletos. Relatos e sugestões são bem-vindos em *Issues*.
