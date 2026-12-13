@@ -2,7 +2,7 @@
 
 Editor de vídeo e motion graphics para Android, feito para rodar direto no celular. Você monta cenas em camadas, anima com keyframes e curvas e exporta em MP4. Tudo funciona no aparelho, sem servidor e sem conta.
 
-> **Versão Beta.** O projeto está em desenvolvimento ativo. Pode haver bugs e recursos incompletos. Relatos e sugestões são bem-vindos em *Issues*.
+> **Info** O projeto está em desenvolvimento ativo. Pode haver bugs e recursos incompletos. Relatos e sugestões são bem-vindos em *Issues*.
 
 ---
 
