@@ -173,6 +173,15 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
+            <!-- Objetos / elementos (preenchido em código) -->
+            <LinearLayout
+                android:id="@+id/objectList"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical"
+                android:padding="10dp"
+                android:visibility="gone" />
+
             <!-- Mensagem das demais abas / mídia liberada -->
             <TextView
                 android:id="@+id/txtPanelMessage"

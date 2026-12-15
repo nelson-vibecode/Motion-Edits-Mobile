@@ -195,8 +195,61 @@ class CompositionView @JvmOverloads constructor(
 
     private val tmp = FloatArray(2)
 
+    /** Boneco (Rig): alças para girar/mover/escalar as partes direto no preview. */
+    val rigOv = RigOverlay(resources.displayMetrics.density).also {
+        it.onChanged = { invalidate(); onChanged?.invoke() }
+        it.onCommit = { onCommit?.invoke() }
+        it.onSelect = { invalidate(); onRigSelect?.invoke() }
+    }
+    var onRigSelect: (() -> Unit)? = null
+    private var rigTouching = false
+
+    /** Liga/desliga a edição do boneco sobre [l] (null desliga). */
+    fun setRig(l: ShapeLayer?, e: LayerEffect?, rel: () -> Float) {
+        rigOv.layer = l
+        rigOv.effect = e
+        rigOv.relTime = rel
+        invalidate()
+    }
+
+    private fun rigLayer(): ShapeLayer? {
+        val l = rigOv.layer ?: return null
+        if (!rigOv.active || l.id != selectedId || !pickable(l)) return null
+        return layers.firstOrNull { it.id == l.id }
+    }
+
+    private fun rigTouch(e: MotionEvent, l: ShapeLayer): Boolean {
+        toLocal(l, e.x, e.y, tmp)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                rigTouching = rigOv.down(tmp[0], tmp[1], hw(l), hh(l))
+                invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> if (rigTouching) {
+                rigOv.move(tmp[0], tmp[1])
+                invalidate()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (rigTouching) rigOv.up()
+                rigTouching = false
+                invalidate()
+            }
+        }
+        return true
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        val rl = rigLayer()
+        if (rl != null) {
+            val sv = canvas.save()
+            canvas.rotate(rl.rotation, cx(rl), cy(rl))
+            canvas.translate(cx(rl), cy(rl))
+            rigOv.draw(canvas, hw(rl), hh(rl))
+            canvas.restoreToCount(sv)
+            return
+        }
         if (!guideX.isNaN()) canvas.drawLine(guideX, 0f, guideX, height.toFloat(), guidePaint)
         if (!guideY.isNaN()) canvas.drawLine(0f, guideY, width.toFloat(), guideY, guidePaint)
         if (multiIds.isNotEmpty()) {
@@ -279,6 +332,10 @@ class CompositionView @JvmOverloads constructor(
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!editable) return false
+        if (rigTouching || e.actionMasked == MotionEvent.ACTION_DOWN) {
+            val rl = rigLayer()
+            if (rl != null && multiIds.isEmpty()) return rigTouch(e, rl)
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 lastX = e.x

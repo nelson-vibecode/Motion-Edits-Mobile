@@ -198,6 +198,20 @@ class EffectItemView(context: Context, val item: EffectItem) : View(context) {
                     oy = y + y / r * o
                 }
             }
+            "liquify" -> {
+                // o dedo empurra a imagem para o lado
+                val cx = 0.3f * sin(ph)
+                val d = hypot(x - cx, y)
+                val w = (1f - d / 0.8f).coerceIn(0f, 1f)
+                ox = x - 0.22f * w * w * (3f - 2f * w) * cos(ph)
+            }
+            "stretch_point" -> {
+                // um ponto que anda puxando a imagem como massinha
+                val cx = 0.25f * sin(ph)
+                val d = hypot(x - cx, y)
+                val w = (1f - d / 0.9f).coerceIn(0f, 1f)
+                oy = y + 0.3f * w * w * (3f - 2f * w)
+            }
             "swirl" -> {
                 val k = (1f - r / 1.5f).coerceIn(0f, 1f)
                 val a = (2.4f + 1.2f * sin(ph)) * k * k

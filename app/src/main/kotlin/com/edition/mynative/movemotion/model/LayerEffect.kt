@@ -19,6 +19,18 @@ class LayerEffect(
     val values: FloatArray,
     val keys: Array<MutableList<EffKey>> = Array(values.size) { mutableListOf<EffKey>() }
 ) {
+    /** Área desenhada onde o efeito age (só efeitos de distorção); null = a camada toda. Só o canal alfa importa. */
+    var mask: android.graphics.Bitmap? = null
+
+    /** Suavidade da borda da área desenhada, 0..1. */
+    var maskSoft: Float = 0.25f
+
+    /** Deformação pintada com o dedo (só o Dissolver); null = ainda não pintou nada. */
+    var field: DispField? = null
+
+    /** Partes e juntas do Rig de boneco (só os efeitos de Rig); null = ainda não recortou as partes. */
+    var rig: RigData? = null
+
     /** Valor da propriedade [i] no instante [rel] (s, relativo ao início da camada). */
     fun valueAt(i: Int, rel: Float): Float {
         val k = keys[i]
@@ -42,8 +54,15 @@ class LayerEffect(
 
     fun keyAt(i: Int, rel: Float, eps: Float = 0.02f): EffKey? = keys[i].firstOrNull { kotlin.math.abs(it.t - rel) <= eps }
 
-    fun copy() = LayerEffect(
-        id, enabled, values.copyOf(),
-        Array(keys.size) { i -> keys[i].map { EffKey(it.t, it.v, it.curve.copyOf()) }.toMutableList() }
-    )
+    fun copy(): LayerEffect {
+        val c = LayerEffect(
+            id, enabled, values.copyOf(),
+            Array(keys.size) { i -> keys[i].map { EffKey(it.t, it.v, it.curve.copyOf()) }.toMutableList() }
+        )
+        c.mask = mask // a área é imutável depois de pronta (o editor cria uma nova), então pode ser compartilhada
+        c.maskSoft = maskSoft
+        c.field = field // imutável: pode ser compartilhado
+        c.rig = rig // imutável: pode ser compartilhado
+        return c
+    }
 }

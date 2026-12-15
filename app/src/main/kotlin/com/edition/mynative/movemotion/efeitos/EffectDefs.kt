@@ -17,7 +17,9 @@ class ParamSpec(
     /** Esta propriedade e a seguinte aparecem juntas numa linha só (X e Y). */
     val pairedWithNext: Boolean = false,
     /** Só aparece quando a propriedade de índice `first` tem o valor `second` (ex.: Ângulo só na Direção "Ângulo"). */
-    val showIf: Pair<Int, Int>? = null
+    val showIf: Pair<Int, Int>? = null,
+    /** Não aparece como linha no painel (editado por outro meio, ex.: partes do rig no preview). */
+    val hidden: Boolean = false
 )
 
 /** Definição de um efeito: propriedades, predefinições e (para efeitos de movimento) o deslocamento. */
@@ -45,12 +47,38 @@ interface EffectDef {
      * devolve true. O deslocamento dos pixels é feito na GPU (ver GlDrawer). Os demais efeitos devolvem false.
      */
     fun warp(v: FloatArray, t: Float, out: FloatArray): Boolean = false
+
+    /**
+     * Efeitos de "puxar um ponto" (vários por camada, até 24): preenche [out] (8 valores: x, y, raio, suavidade,
+     * dx, dy, índice da área, reserva) e devolve true.
+     */
+    fun point(v: FloatArray, t: Float, out: FloatArray): Boolean = false
+
+    /**
+     * Efeitos desenhados POR CIMA da camada (Black Flash, Impacto, Fumaça, Aura, Cortes): preenche [out]
+     * (12 valores: tipo do shader, depois os parâmetros) e devolve true. Até 3 por camada.
+     */
+    fun fx(v: FloatArray, t: Float, out: FloatArray): Boolean = false
+
+    /** O desenho da área vira o FORMATO do efeito (Aura): a área substitui a silhueta da camada. */
+    val fxArea: Boolean get() = false
+
+    /** Molde do Rig (0 humano, 1 stickman); -1 = não é um Rig. */
+    val rigTemplate: Int get() = -1
+
+    /** Deslocamento, giro e tamanho da área desenhada ([out] = dx, dy (fração da camada), giro (rad), escala). */
+    fun areaXform(v: FloatArray, out: FloatArray) {
+        out[0] = 0f; out[1] = 0f; out[2] = 0f; out[3] = 1f
+    }
+
+    /** Efeito de deformação pintada com o dedo (Dissolver): o campo pintado mora no LayerEffect. */
+    val isLiquify: Boolean get() = false
 }
 
 /** Lista de todos os efeitos. Cada categoria mora na própria subpasta de `efeitos/`. */
 object EffectRegistry {
     private val all: Map<String, EffectDef> = listOf<EffectDef>(RandomOffsetEffect, ScaleAssistEffect, RasterTransformEffect, OscillateEffect, MotionBlurEffect,
-        WaveWarpEffect, CircularRippleEffect, SwirlEffect, PinchBulgeEffect, InnerPinchBulgeEffect, SqueezeEffect, PixelateEffect, TurbulentDisplaceEffect, MirrorEffect, KaleidoscopeEffect, PolarCoordinatesEffect, TileRotateEffect, TileShiftEffect, TilesEffect, FractalWarpEffect
+        StretchPointEffect, LiquifyEffect, RigHumanEffect, RigStickEffect, BlackFlashEffect, ImpactEffect, SmokeEffect, CursedAuraEffect, SlashEffect, WaveWarpEffect, CircularRippleEffect, SwirlEffect, PinchBulgeEffect, InnerPinchBulgeEffect, SqueezeEffect, PixelateEffect, TurbulentDisplaceEffect, MirrorEffect, KaleidoscopeEffect, PolarCoordinatesEffect, TileRotateEffect, TileShiftEffect, TilesEffect, FractalWarpEffect
     ).associateBy { it.id }
 
     fun get(id: String): EffectDef? = all[id]
@@ -74,7 +102,7 @@ object EffectRegistry {
 
     private val slotTmp = ThreadLocal.withInitial { FloatArray(12) }
     private val tmp = ThreadLocal.withInitial { FloatArray(2) }
-    private val vals = ThreadLocal.withInitial { FloatArray(16) }
+    private val vals = ThreadLocal.withInitial { FloatArray(32) }
 
     /** Soma dos deslocamentos (frações da largura e da altura) de todos os efeitos de [effects] no instante [time]. */
     fun offset(effects: List<LayerEffect>, time: Float, start: Float, out: FloatArray) {
@@ -97,8 +125,9 @@ object EffectRegistry {
      * Distorções ligadas de [effects] no instante [time], empacotadas para o shader: 3 vetores A, B, C de 3 slots
      * (36 valores). Passam só os 3 primeiros efeitos de distorção. null = nenhuma.
      */
-    fun warpsOf(effects: List<LayerEffect>, time: Float, start: Float): FloatArray? {
+    fun warpsOf(effects: List<LayerEffect>, time: Float, start: Float): WarpData? {
         var res: FloatArray? = null
+        var masks: Array<WarpMask?>? = null
         var n = 0
         val rel = time - start
         val v = vals.get()!!
@@ -110,6 +139,12 @@ object EffectRegistry {
             java.util.Arrays.fill(slot, 0f)
             if (!d.warp(v, rel, slot)) continue
             val r = res ?: FloatArray(36).also { res = it }
+            val em = e.mask
+            if (em != null && !maskEditing) {
+                slot[11] = 1f // este slot só age na área desenhada
+                val ms = masks ?: arrayOfNulls<WarpMask>(3).also { masks = it }
+                ms[n] = WarpMask(em, e.maskSoft)
+            }
             for (i in 0 until 4) {
                 r[n * 4 + i] = slot[i]
                 r[12 + n * 4 + i] = slot[4 + i]
@@ -117,8 +152,156 @@ object EffectRegistry {
             }
             n++
         }
+        // pontos de esticar: até 24 por camada; as áreas desenhadas usam as vagas de máscara que sobraram (0..2)
+        var pts: FloatArray? = null
+        var np = 0
+        var nextMask = n
+        val pt = FloatArray(8)
+        for (e in effects) {
+            if (!e.enabled || np >= 24) continue
+            val d = all[e.id] ?: continue
+            e.valuesAt(rel, v)
+            java.util.Arrays.fill(pt, 0f)
+            if (!d.point(v, rel, pt)) continue
+            val arr = pts ?: FloatArray(24 * 8).also { pts = it }
+            val em = e.mask
+            if (em != null && !maskEditing && nextMask < 3) {
+                val ms = masks ?: arrayOfNulls<WarpMask>(3).also { masks = it }
+                ms[nextMask] = WarpMask(em, e.maskSoft)
+                pt[6] = nextMask.toFloat()
+                nextMask++
+            } else {
+                pt[6] = -1f
+            }
+            System.arraycopy(pt, 0, arr, np * 8, 8)
+            np++
+        }
+        // deformação pintada (Dissolver): só uma por camada, a primeira ligada que tenha campo
+        var field: DispField? = null
+        var fieldAmount = 0f
+        if (!maskEditing) {
+            for (e in effects) {
+                if (!e.enabled) continue
+                val f = e.field ?: continue
+                val d = all[e.id] ?: continue
+                if (!d.isLiquify) continue
+                e.valuesAt(rel, v)
+                field = f
+                fieldAmount = v[0] / 100f
+                break
+            }
+        }
+        // efeitos desenhados por cima (JJK etc.): até 3 por camada
+        var fxv: FloatArray? = null
+        val xf = FloatArray(4)
+        var fxm: FloatArray? = null
+        var fxt: FloatArray? = null
+        var fxp: FloatArray? = null
+        var nf = 0
+        if (!maskEditing) {
+            for (e in effects) {
+                if (!e.enabled || nf >= 3) continue
+                val d = all[e.id] ?: continue
+                e.valuesAt(rel, v)
+                java.util.Arrays.fill(slot, 0f)
+                if (!d.fx(v, rel, slot)) continue
+                val r = fxv ?: FloatArray(36).also { fxv = it }
+                val fm = fxm ?: floatArrayOf(-1f, -1f, -1f).also { fxm = it }
+                val em = e.mask
+                if (d.fxArea && em != null && !maskEditing && nextMask < 3) {
+                    val ms = masks ?: arrayOfNulls<WarpMask>(3).also { masks = it }
+                    ms[nextMask] = WarpMask(em, e.maskSoft)
+                    fm[nf] = nextMask.toFloat()
+                    val ft = fxt ?: floatArrayOf(0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f).also { fxt = it }
+                    val fp = fxp ?: floatArrayOf(0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f).also { fxp = it }
+                    d.areaXform(v, xf)
+                    System.arraycopy(xf, 0, ft, nf * 4, 4)
+                    val c = maskCenter(em)
+                    fp[nf * 2] = c[0]
+                    fp[nf * 2 + 1] = c[1]
+                    nextMask++
+                }
+                for (i in 0 until 4) {
+                    r[nf * 4 + i] = slot[i]
+                    r[12 + nf * 4 + i] = slot[4 + i]
+                    r[24 + nf * 4 + i] = slot[8 + i]
+                }
+                nf++
+            }
+        }
+        // Rig: o primeiro efeito de boneco com partes recortadas (um por camada)
+        var rig: RigData? = null
+        var rigV: FloatArray? = null
+        if (!maskEditing) {
+            for (e in effects) {
+                if (!e.enabled) continue
+                val d = all[e.id] ?: continue
+                val rg = e.rig
+                if (d.rigTemplate < 0 || rg == null || !rg.hasParts()) continue
+                e.valuesAt(rel, v)
+                rig = rg
+                rigV = v.copyOf(e.values.size)
+                break
+            }
+        }
+        if (res == null && np == 0 && field == null && nf == 0 && rig == null) return null
+        val out = res ?: FloatArray(36)
+        return WarpData(out, masks ?: arrayOfNulls<WarpMask>(3), pts, np, field, fieldAmount, fxv, nf, fxm, fxt, fxp, rig, rigV)
+    }
+
+    /** O editor da área está aberto: o efeito some do preview para você ver o objeto limpo. */
+    @Volatile
+    var maskEditing = false
+
+    private val centers = java.util.WeakHashMap<android.graphics.Bitmap, FloatArray>()
+
+    /** Centro (0..1 da camada) do desenho da área: ponto em volta do qual a área gira e muda de tamanho. */
+    fun maskCenter(bmp: android.graphics.Bitmap): FloatArray {
+        synchronized(centers) {
+            centers[bmp]?.let { return it }
+        }
+        val res = floatArrayOf(0.5f, 0.5f)
+        try {
+            val sw = 64
+            val sh = 64
+            val sm = android.graphics.Bitmap.createScaledBitmap(bmp, sw, sh, true)
+            val px = IntArray(sw * sh)
+            sm.getPixels(px, 0, sw, 0, 0, sw, sh)
+            var sx = 0.0
+            var sy = 0.0
+            var sa = 0.0
+            for (y in 0 until sh) for (x in 0 until sw) {
+                val a = (px[y * sw + x] ushr 24) / 255.0
+                sx += a * (x + 0.5)
+                sy += a * (y + 0.5)
+                sa += a
+            }
+            if (sa > 0.0001) {
+                res[0] = (sx / sa / sw).toFloat()
+                res[1] = (sy / sa / sh).toFloat()
+            }
+            if (sm !== bmp) sm.recycle()
+        } catch (_: Throwable) {
+        }
+        synchronized(centers) { centers[bmp] = res }
         return res
     }
+
+    /** Este efeito é um Rig de boneco? */
+    fun isRig(id: String): Boolean = (all[id]?.rigTemplate ?: -1) >= 0
+
+    /** A área desenhada deste efeito é o formato dele (Aura)? */
+    fun isFxArea(id: String): Boolean = all[id]?.fxArea == true
+
+    /** Este efeito é o Dissolver (deformar com o dedo)? */
+    fun isLiquify(id: String): Boolean = all[id]?.isLiquify == true
+
+    /** Efeitos que podem ter uma área desenhada (os de distorção). */
+    fun hasArea(id: String): Boolean = all[id]?.let { d ->
+        // distorção = o efeito preenche o slot do shader
+        val dv = FloatArray(32) { i -> d.params.getOrNull(i)?.def ?: 0f }
+        d.warp(dv, 0f, FloatArray(12)) || d.point(dv, 0f, FloatArray(8)) || d.fxArea
+    } ?: false
 
     /** Algum efeito (fora o próprio desfoque de movimento) muda com o tempo: por relógio ou por keyframes. */
     fun isAnimated(effects: List<LayerEffect>): Boolean {

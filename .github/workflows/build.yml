@@ -1,0 +1,55 @@
+name: Compilar APK
+
+# Compila o app na nuvem do GitHub a cada push e publica o APK em Releases.
+# Precisa de 4 "Secrets" no repositório (Settings > Secrets and variables > Actions):
+#   KEYSTORE_BASE64    o arquivo .jks da sua chave, convertido em base64
+#   KEYSTORE_PASSWORD  a senha do keystore
+#   KEY_ALIAS          o apelido da chave
+#   KEY_PASSWORD       a senha da chave
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Instalar partes do Android SDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14033849" "cmake;4.1.2"
+
+      - name: Preparar a chave
+        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Compilar release
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk MoveMotion.apk
+
+      - name: Publicar em Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: MoveMotion (build ${{ github.run_number }})
+          files: MoveMotion.apk
+          make_latest: true
+          generate_release_notes: true

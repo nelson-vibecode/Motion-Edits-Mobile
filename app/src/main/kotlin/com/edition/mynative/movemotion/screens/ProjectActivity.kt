@@ -75,11 +75,227 @@ class ProjectActivity : AppCompatActivity() {
             return@registerForActivityResult
         }
         if (!effectsPanel.isOpen) effectsPanel.open(layer)
-        effectsPanel.add(
+        val added = effectsPanel.add(
             layer,
             d.getStringExtra("effect_id") ?: "",
             d.getStringExtra("effect_preset") ?: "default"
         )
+        // Dissolver: sem deformação ele não faz nada, então já abre a tela de deformar
+        if (added != null && (EffectRegistry.isLiquify(added.id) || EffectRegistry.isRig(added.id))) {
+            openMaskEditor(layer, added)
+        } else if (added != null && EffectRegistry.hasArea(added.id)) {
+            if (EffectRegistry.isFxArea(added.id)) {
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("Desenhar o formato da aura?")
+                    .setMessage("Desenhe em cima do objeto o contorno de onde a aura nasce (ex.: o personagem num vídeo). O Raio define o tamanho da aura em volta do desenho. Se preferir, a aura segue o objeto inteiro (dá para desenhar depois, no menu ⋮ do efeito).")
+                    .setPositiveButton("Desenhar") { _, _ -> openMaskEditor(layer, added) }
+                    .setNegativeButton("Objeto inteiro", null)
+                    .show()
+                return@registerForActivityResult
+            }
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Desenhar onde o efeito acontece?")
+                .setMessage("Ex.: só nas pontas do cabelo, só na bandeira. Você desenha a área em cima do objeto. Se preferir, o efeito age no objeto inteiro (dá para desenhar depois, no menu ⋮ do efeito).")
+                .setPositiveButton("Desenhar") { _, _ -> openMaskEditor(layer, added) }
+                .setNegativeButton("Agora não", null)
+                .show()
+        }
+    }
+
+    private var maskTarget: Pair<ShapeLayer, LayerEffect>? = null
+
+    private val rigEditor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        EffectRegistry.maskEditing = false
+        val (l, e) = maskTarget ?: return@registerForActivityResult
+        maskTarget = null
+        val d = r.data
+        if (r.resultCode == RESULT_OK && d != null && l.effects.contains(e)) {
+            d.getStringExtra("rig_path")?.let { p -> RigData.readFrom(java.io.File(p))?.let { e.rig = it } }
+            d.getFloatArrayExtra("pose")?.let { applyRigPose(l, e, it) }
+            commit()
+        }
+        pushFrame()
+        if (::effectsPanel.isInitialized) effectsPanel.refresh()
+    }
+
+    /** Grava a pose do Rig neste instante: cada propriedade que mudou (ou já animada) ganha um keyframe aqui. */
+    private fun applyRigPose(l: ShapeLayer, e: LayerEffect, pose: FloatArray) {
+        val rel = time - l.start
+        for (i in pose.indices) {
+            if (i >= e.values.size) break
+            val v = pose[i]
+            if (e.keys[i].isNotEmpty()) {
+                val k = e.keyAt(i, rel)
+                if (k != null) k.v = v else e.keys[i].add(EffKey(rel, v))
+                e.keys[i].sortBy { it.t }
+            } else if (kotlin.math.abs(v - e.values[i]) > 0.01f) {
+                if (rel <= 0.02f) {
+                    e.values[i] = v // no começo da camada: valor fixo
+                } else {
+                    e.keys[i].add(EffKey(0f, e.values[i])) // antes desta pose, fica como estava
+                    e.keys[i].add(EffKey(rel, v))
+                    e.keys[i].sortBy { it.t }
+                }
+            }
+        }
+    }
+
+    private val fieldEditor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        EffectRegistry.maskEditing = false
+        val (l, e) = maskTarget ?: return@registerForActivityResult
+        maskTarget = null
+        val d = r.data
+        if (r.resultCode == RESULT_OK && d != null && l.effects.contains(e)) {
+            if (d.getBooleanExtra("field_clear", false)) {
+                e.field = null
+            } else {
+                d.getStringExtra("field_path")?.let { p -> DispField.readFrom(java.io.File(p))?.let { e.field = it } }
+            }
+            commit()
+        }
+        pushFrame()
+        if (::effectsPanel.isInitialized) effectsPanel.refresh()
+    }
+
+    private val maskEditor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        EffectRegistry.maskEditing = false
+        val (l, e) = maskTarget ?: return@registerForActivityResult
+        maskTarget = null
+        val d = r.data
+        if (r.resultCode == RESULT_OK && d != null && l.effects.contains(e)) {
+            if (d.getBooleanExtra("mask_clear", false)) {
+                e.mask = null
+            } else {
+                val path = d.getStringExtra("mask_path")
+                val bmp = path?.let { android.graphics.BitmapFactory.decodeFile(it) }
+                if (bmp != null) {
+                    e.mask = if (bmp.config == android.graphics.Bitmap.Config.ARGB_8888) bmp else bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                    e.maskSoft = d.getFloatExtra("mask_soft", 0.25f)
+                }
+            }
+            commit()
+        }
+        pushFrame()
+        if (::effectsPanel.isInitialized) effectsPanel.refresh()
+    }
+
+    /** Mostra o objeto sozinho (sem rotação nem distorção) e abre a tela de desenhar a área do efeito. */
+    private fun openMaskEditor(layer: ShapeLayer, e: LayerEffect, rigMode: Int = RigCanvasView.JOINTS) {
+        val src = hub.get(layer)
+        if (layer.kind != LayerKind.SHAPE && layer.kind != LayerKind.GROUP && src?.bitmap == null) {
+            Toast.makeText(this, "A imagem ainda está carregando", Toast.LENGTH_SHORT).show()
+            return
+        }
+        EffectRegistry.maskEditing = true
+        val snapOf = { l: ShapeLayer ->
+            val s = hub.get(l)
+            if (l.kind != LayerKind.SHAPE && s?.bitmap == null) null
+            else l.toSnap(s, hub.fillBitmap(l))
+        }
+        // o objeto desenhado como ele é, mas sem rotação/inclinação/curva e sem efeitos de cópia
+        val all: List<ShapeLayer> = if (layer.kind == LayerKind.GROUP) layers else listOf(layer)
+        val snaps = buildSnaps(all, visible = { it === layer || it.groupId != null && layerIsInside(it, layer) }, snap = snapOf, parent = layer.groupId)
+        val own = snaps.lastOrNull() ?: run {
+            EffectRegistry.maskEditing = false
+            return
+        }
+        val flat = own.copy(
+            rotation = 0f, rotX = 0f, rotY = 0f, skewX = 0f, skewY = 0f, bend = 0f, z = 0f,
+            opacity = 1f, ghost = null, pre = emptyList(), warp = null
+        )
+        val cw = project.width.toFloat()
+        val ch = project.height.toFloat()
+        // a caixa do objeto inteira tem de caber no bitmap (um objeto maior que a tela, como uma imagem ampliada,
+        // estourava o limite e a área saía deslocada): reduz a escala até a caixa caber em 1536 px
+        val boxPx = maxOf(flat.w * cw, flat.h * ch, 1f)
+        val s = minOf(1f, 1280f / maxOf(cw, ch), 1536f / boxPx)
+        val rw = (cw * s).toInt().coerceAtLeast(16)
+        val rh = (ch * s).toInt().coerceAtLeast(16)
+        // caixa do objeto em px do quadro de captura (pode passar das bordas da composição)
+        val bx = flat.x * rw
+        val by = flat.y * rh
+        val bw = (flat.w * rw).coerceAtLeast(8f)
+        val bh = (flat.h * rh).coerceAtLeast(8f)
+        val frame = FrameSnap(0, listOf(flat))
+        binding.player.capture(frame, rw, rh) { full ->
+            if (full == null) {
+                EffectRegistry.maskEditing = false
+                Toast.makeText(this, "Não deu para mostrar o objeto", Toast.LENGTH_SHORT).show()
+                return@capture
+            }
+            // recorta a caixa do objeto (o que passa da tela fica transparente)
+            val outW = Math.round(bw).coerceIn(8, 4096)
+            val outH = Math.round(bh).coerceIn(8, 4096)
+            val out = android.graphics.Bitmap.createBitmap(outW, outH, android.graphics.Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(out)
+            c.drawBitmap(full, -bx, -by, null)
+            full.recycle()
+            try {
+                val bgFile = java.io.File(cacheDir, "mask_bg.png")
+                java.io.FileOutputStream(bgFile).use { out.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                out.recycle()
+                if (EffectRegistry.isRig(e.id)) {
+                    var rp: String? = null
+                    e.rig?.let { rg ->
+                        val rf = java.io.File(cacheDir, "rig_in.bin")
+                        rg.writeTo(rf)
+                        rp = rf.absolutePath
+                    }
+                    maskTarget = layer to e
+                    rigEditor.launch(
+                        Intent(this, RigEditorActivity::class.java)
+                            .putExtra("bg_path", bgFile.absolutePath)
+                            .putExtra("rig_path", rp)
+                            .putExtra("template", EffectRegistry.get(e.id)?.rigTemplate ?: 0)
+                            .putExtra("pose", e.valuesAt(time - layer.start))
+                            .putExtra("mode", rigMode)
+                    )
+                    return@capture
+                }
+                if (EffectRegistry.isLiquify(e.id)) {
+                    var fp: String? = null
+                    e.field?.let { f ->
+                        val ff = java.io.File(cacheDir, "field_in.bin")
+                        f.writeTo(ff)
+                        fp = ff.absolutePath
+                    }
+                    maskTarget = layer to e
+                    fieldEditor.launch(
+                        Intent(this, LiquifyEditorActivity::class.java)
+                            .putExtra("bg_path", bgFile.absolutePath)
+                            .putExtra("field_path", fp)
+                    )
+                    return@capture
+                }
+                var inPath: String? = null
+                e.mask?.let { m ->
+                    val f = java.io.File(cacheDir, "mask_in.png")
+                    java.io.FileOutputStream(f).use { m.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                    inPath = f.absolutePath
+                }
+                maskTarget = layer to e
+                maskEditor.launch(
+                    Intent(this, MaskEditorActivity::class.java)
+                        .putExtra("bg_path", bgFile.absolutePath)
+                        .putExtra("mask_path", inPath)
+                        .putExtra("mask_soft", e.maskSoft)
+                )
+            } catch (ex: Exception) {
+                EffectRegistry.maskEditing = false
+                Toast.makeText(this, "Não deu para abrir o editor", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /** [l] está dentro de [group], em qualquer nível. */
+    private fun layerIsInside(l: ShapeLayer, group: ShapeLayer): Boolean {
+        var id = l.groupId
+        var guard = 0
+        while (id != null && guard++ < 16) {
+            if (id == group.id) return true
+            id = layers.firstOrNull { it.id == id }?.groupId
+        }
+        return false
     }
 
     private val pickMedia = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -217,8 +433,12 @@ class ProjectActivity : AppCompatActivity() {
             onCommit = { commit() },
             onOpenChanged = { updateBack() },
             onAdd = { openEffectPicker() },
-            onOpenCurve = { l, e, i, name -> curve.openEffect(l, e, i, name) }
+            onOpenCurve = { l, e, i, name -> curve.openEffect(l, e, i, name) },
+            onEditArea = { l, e -> openMaskEditor(l, e) },
+            onPoseRig = { l, e -> openMaskEditor(l, e, RigCanvasView.POSE) },
+            onRigUi = { updateRigOverlay() }
         )
+        binding.composition.onRigSelect = { effectsPanel.syncRigPart() }
         addPanel = AddPanel(
             activity = this,
             b = binding.addPanel,
@@ -226,6 +446,7 @@ class ProjectActivity : AppCompatActivity() {
             onPickMedia = { pickMedia.launch(arrayOf("video/*", "image/*")) },
             onPickAudio = { pickAudio.launch(arrayOf("audio/*")) },
             onAddText = { promptText(null) },
+            onAddRig = { t -> addRigElement(t) },
             onOpenChanged = { updateBack() }
         )
         onBackPressedDispatcher.addCallback(this, backCallback)
@@ -2268,6 +2489,49 @@ class ProjectActivity : AppCompatActivity() {
 
     /** Vai para o instante [t]: atualiza régua, timecode, clipes e o quadro do player. */
     private var lastTimecodeFrame = -1
+
+    /** Elemento Rig (aba Objeto/Elemento do "+"): cria um objeto novo na timeline, já com o boneco aplicado. */
+    private fun addRigElement(template: Int) {
+        val ratio = project.width.toFloat() / project.height.coerceAtLeast(1)
+        var w = 0.4f
+        var h = w * ratio
+        if (h > 0.8f) {
+            h = 0.8f
+            w = h / ratio
+        }
+        val name = if (template == 1) "Rig stickman" else "Rig humano (R15)"
+        val n = layers.count { it.name.startsWith(name) } + 1
+        val layer = ShapeLayer(
+            id = UUID.randomUUID().toString(),
+            type = ShapeType.ROUNDED,
+            name = if (n > 1) "$name $n" else name,
+            x = (1f - w) / 2f,
+            y = (1f - h) / 2f,
+            w = w,
+            h = h,
+            color = SHAPE_COLOR,
+            start = time,
+            duration = project.layerSeconds.toFloat().coerceAtLeast(1f)
+        )
+        EffectRegistry.create(if (template == 1) "rig_stick" else "rig_human", "default")?.let { layer.effects.add(it) }
+        addLayer(layer)
+        if (::effectsPanel.isInitialized) {
+            effectsPanel.open(layer)
+            effectsPanel.expandAll(layer)
+        }
+    }
+
+    /** Liga as alças do boneco no preview quando o painel de efeitos está aberto num efeito de Rig já montado. */
+    private fun updateRigOverlay() {
+        if (!::effectsPanel.isInitialized) return
+        val e = effectsPanel.rigTarget()
+        val l = selected
+        if (e != null && l != null && l.effects.any { it === e }) {
+            binding.composition.setRig(l, e) { time - l.start }
+        } else {
+            binding.composition.setRig(null, null) { 0f }
+        }
+    }
 
     private fun setTime(t: Float) {
         val total = totalDuration()

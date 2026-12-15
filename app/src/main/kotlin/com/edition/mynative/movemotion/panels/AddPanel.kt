@@ -32,6 +32,8 @@ class AddPanel(
     private val onPickMedia: () -> Unit,
     private val onPickAudio: () -> Unit,
     private val onAddText: () -> Unit,
+    /** Elemento Rig escolhido na aba Objeto/Elemento (0 = humano R15, 1 = stickman). */
+    private val onAddRig: (Int) -> Unit,
     private val onOpenChanged: (Boolean) -> Unit
 ) {
 
@@ -89,6 +91,7 @@ class AddPanel(
         b.btnClosePanel.setOnClickListener { close() }
 
         buildShapeGrid()
+        buildObjectList()
         select(Tab.SHAPE)
     }
 
@@ -112,6 +115,38 @@ class AddPanel(
             }
             grid.addView(row)
         }
+    }
+
+    /** Aba Objeto/Elemento: por enquanto os Rigs (boneco articulado). */
+    private fun buildObjectList() {
+        val box = b.objectList
+        box.removeAllViews()
+        fun dp(v: Int) = (v * density).toInt()
+        fun card(title: String, sub: String, template: Int) {
+            val c = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(android.graphics.Color.parseColor("#2A1F3D"))
+                }
+                setOnClickListener { onAddRig(template) }
+            }
+            c.addView(TextView(activity).apply {
+                text = title
+                setTextColor(android.graphics.Color.WHITE)
+                textSize = 15f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            })
+            c.addView(TextView(activity).apply {
+                text = sub
+                setTextColor(android.graphics.Color.parseColor("#B9AECF"))
+                textSize = 12f
+            })
+            box.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        }
+        card("Rig humano (R15)", "Boneco articulado de 15 partes, estilo Roblox. Selecione a figura inteira e toque aqui.", 0)
+        card("Rig stickman", "Boneco simples de 10 partes. Selecione a figura inteira e toque aqui.", 1)
     }
 
     fun open() {
@@ -160,6 +195,13 @@ class AddPanel(
     }
 
     private fun render() {
+        b.objectList.visibility = if (current == Tab.OBJECT) View.VISIBLE else View.GONE
+        if (current == Tab.OBJECT) {
+            b.shapeGrid.visibility = View.GONE
+            b.permissionGroup.visibility = View.GONE
+            b.txtPanelMessage.visibility = View.GONE
+            return
+        }
         if (current == Tab.SHAPE) {
             b.shapeGrid.visibility = View.VISIBLE
             b.permissionGroup.visibility = View.GONE

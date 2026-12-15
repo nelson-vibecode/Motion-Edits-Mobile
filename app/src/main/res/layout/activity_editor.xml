@@ -8,6 +8,20 @@
     android:background="@drawable/bg_gradient"
     tools:context=".EditorActivity">
 
+    <!-- Capa do app (fundo da tela inicial) -->
+    <ImageView
+        android:id="@+id/cover"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        android:src="@drawable/home_cover"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
     <!-- Barra superior pequena (fica longe do botão + do canto inferior) -->
     <LinearLayout
         android:id="@+id/topBar"
@@ -45,6 +59,16 @@
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
+
+        <ImageButton
+            android:id="@+id/btnInfo"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Sobre o app"
+            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_info" />
 
         <ImageButton
             android:id="@+id/btnSettings"

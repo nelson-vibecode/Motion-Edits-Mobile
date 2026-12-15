@@ -224,6 +224,81 @@ object EffectCatalog {
                 icon = EffectIconKind.WARP
             )
         ),
+        EffectCategory.OTHER to listOf(
+            EffectItem(
+                id = "black_flash",
+                title = "Black Flash (Kokusen)",
+                english = "Black Flash",
+                hint = "Raios pretos com brilho vermelho",
+                description = "Raios pretos irregulares com brilho vermelho e um clarão no centro, como o Kokusen de Jujutsu Kaisen. Use keyframes na Intensidade para bater só por alguns quadros.",
+                tags = listOf("Anime", "Jujutsu", "Impacto"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "impact_hit",
+                title = "Impacto (Hit)",
+                english = "Impact",
+                hint = "Linhas de velocidade e cores invertidas",
+                description = "Linhas de velocidade saindo de um ponto, cores invertidas em preto e branco e clarão, como o quadro de um soco de anime.",
+                tags = listOf("Anime", "Jujutsu", "Impacto"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "smoke",
+                title = "Fumaça",
+                english = "Smoke",
+                hint = "Fumaça que sobe e se desmancha",
+                description = "Nuvens de fumaça por cima da camada, com cobertura, brilho, vento e peso embaixo ajustáveis.",
+                tags = listOf("Anime", "Jujutsu", "Atmosfera"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "cursed_aura",
+                title = "Aura amaldiçoada",
+                english = "Cursed Aura",
+                hint = "Energia que sobe pelo contorno",
+                description = "Brilho colorido que sai do contorno do objeto e sobe como chama. Precisa de objeto com transparência e fica dentro da caixa da camada.",
+                tags = listOf("Anime", "Jujutsu", "Brilho"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "slash",
+                title = "Cortes (Desmantelar)",
+                english = "Slash",
+                hint = "Riscos finos que piscam",
+                description = "Riscos retos, brancos com brilho colorido, que cruzam a camada e piscam a 12 quadros por segundo, como os cortes do Sukuna.",
+                tags = listOf("Anime", "Jujutsu", "Corte"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "liquify",
+                title = "Dissolver",
+                english = "Liquify",
+                hint = "Deforme com o dedo, em qualquer parte",
+                description = "Passe o dedo na imagem para empurrar, encolher, inchar ou girar qualquer parte, como a Caneta de Dissolver " +
+                    "do ibisPaint. A deformação fica guardada e a Quantidade (com keyframes) leva a imagem do normal ao deformado.",
+                tags = listOf("Deformar", "Terror", "Manual"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "stretch_point",
+                title = "Esticar ponto",
+                english = "Stretch Point",
+                hint = "Puxa a imagem como massinha",
+                description = "Escolha um ponto e um raio e puxe a imagem naquela direção: perto do ponto ela estica o máximo " +
+                    "e a força some até a borda. Adicione o efeito várias vezes para vários pontos e anime tudo com keyframes. " +
+                    "Dá para desenhar a área em que o puxão age.",
+                tags = listOf("Deformar", "Terror", "Manual"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            )
+        ),
         EffectCategory.BLUR to listOf(
             EffectItem(
                 id = "motion_blur",

@@ -515,7 +515,7 @@ class ShapeLayer(
 
     private fun buildSnap(
         source: MediaSource?, fillBmp: Bitmap?, group: GroupSnap?,
-        fxDx: Float, fxDy: Float, fxSx: Float, fxSy: Float, fxRot: Float, fxA: Float, fxF: Float, ghost: LayerSnap?, pre: List<LayerSnap>, warp: FloatArray?
+        fxDx: Float, fxDy: Float, fxSx: Float, fxSy: Float, fxRot: Float, fxA: Float, fxF: Float, ghost: LayerSnap?, pre: List<LayerSnap>, warp: WarpData?
     ) = LayerSnap(
         type = type,
         // Tamanho (%) e escala dos efeitos mudam a forma em torno do centro, sem redesenhar

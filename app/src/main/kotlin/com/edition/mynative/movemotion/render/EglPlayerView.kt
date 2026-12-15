@@ -15,7 +15,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Uma camada visível no instante atual (posição/tamanho em frações da composição). */
-class LayerSnap(
+data class LayerSnap(
     val type: ShapeType,
     val x: Float,
     val y: Float,
@@ -71,7 +71,7 @@ class LayerSnap(
     /** Cópias anteriores do desfoque de movimento (desenhadas antes desta, em ordem). */
     val pre: List<LayerSnap> = emptyList(),
     /** Distorção (efeitos de Distorção): até 3 efeitos empacotados (ver EffectRegistry.warpsOf); null = sem distorção. */
-    val warp: FloatArray? = null
+    val warp: WarpData? = null
 )
 
 /**
@@ -114,6 +114,26 @@ class EglPlayerView @JvmOverloads constructor(
     init {
         surfaceTextureListener = this
         isOpaque = true
+    }
+
+    /**
+     * Desenha [f] fora da tela, num bitmap [w]x[h] com fundo transparente, e entrega em [done] (na thread principal;
+     * null se não deu). Usado para mostrar o objeto no editor da área do efeito.
+     */
+    fun capture(f: FrameSnap, w: Int, h: Int, done: (android.graphics.Bitmap?) -> Unit) {
+        val r = renderer
+        if (r == null) {
+            done(null)
+            return
+        }
+        r.post { drawer ->
+            val bmp = try {
+                drawer.renderToBitmap(f, w, h)
+            } catch (e: Throwable) {
+                null
+            }
+            post { done(bmp) }
+        }
     }
 
     /** Define o próximo quadro e pede um desenho. Pode ser chamado da thread principal. */
@@ -246,6 +266,14 @@ class EglPlayerView @JvmOverloads constructor(
             if (pending.compareAndSet(false, true)) signal.release()
         }
 
+        private val tasks = java.util.concurrent.ConcurrentLinkedQueue<(GlDrawer) -> Unit>()
+
+        /** Roda [t] na thread de desenho (onde o contexto GL existe), no começo do próximo ciclo. */
+        fun post(t: (GlDrawer) -> Unit) {
+            tasks.add(t)
+            requestRender()
+        }
+
         fun resize(w: Int, h: Int) {
             viewW = w
             viewH = h
@@ -346,6 +374,10 @@ class EglPlayerView @JvmOverloads constructor(
             var dh = height
             if (EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_WIDTH, dim, 0) && dim[0] > 0) dw = dim[0]
             if (EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_HEIGHT, dim, 0) && dim[0] > 0) dh = dim[0]
+            while (true) {
+                val t = tasks.poll() ?: break
+                t(drawer)
+            }
             val w = warm
             if (w != null) {
                 warm = null

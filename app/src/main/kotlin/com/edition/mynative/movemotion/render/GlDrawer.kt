@@ -52,10 +52,125 @@ class GlDrawer {
     private var uWA = -1
     private var uWB = -1
     private var uWC = -1
+    private var uPP = -1
+    private var uPQ = -1
+    private var uPN = -1
+    private var uFA = -1
+    private var uFB = -1
+    private var uFC = -1
+    private var uFN = -1
+    private var uFM = -1
+    private var uFT = -1
+    private var uFP = -1
+    private var uDF = -1
+    private var uDS = -1
+    private var dfTex = 0
+    private var uRG = -1
+    private var uRM0 = -1
+    private var uRM1 = -1
+    private var uRL = -1
+    private var rigTexId = 0
+    private val rigPose = FloatArray(16 * 6)
+    private val rigInv = FloatArray(6)
+    private val rigTmp = FloatArray(6)
+    private val rm0 = FloatArray(16 * 4)
+    private val rm1 = FloatArray(16 * 4)
+    private val rigTexes = object : LinkedHashMap<RigData, Int>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RigData, Int>): Boolean {
+            if (size <= 4) return false
+            GLES20.glDeleteTextures(1, intArrayOf(eldest.value), 0)
+            return true
+        }
+    }
+
+    /** Mapa de partes do Rig como textura de 1 byte por ponto (sem filtro: cada valor é o número de uma parte). */
+    private fun rigTexture(r: RigData): Int {
+        rigTexes[r]?.let { return it }
+        val t = IntArray(1)
+        GLES20.glGenTextures(1, t, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0])
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        val bb = java.nio.ByteBuffer.allocateDirect(r.labels.size).order(java.nio.ByteOrder.nativeOrder())
+        bb.put(r.labels)
+        bb.position(0)
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, r.w, r.h, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, bb)
+        rigTexes[r] = t[0]
+        return t[0]
+    }
+
+    private val fieldTexes = object : LinkedHashMap<DispField, Int>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<DispField, Int>): Boolean {
+            if (size <= 4) return false
+            GLES20.glDeleteTextures(1, intArrayOf(eldest.value), 0)
+            return true
+        }
+    }
+
+    /** Textura da deformação pintada: 16 bits por eixo em 4 bytes, SEM filtro (o shader mistura os vizinhos). */
+    private fun fieldTexture(f: DispField): Int {
+        fieldTexes[f]?.let { return it }
+        val t = IntArray(1)
+        GLES20.glGenTextures(1, t, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0])
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        val bb = java.nio.ByteBuffer.allocateDirect(f.data.size).order(java.nio.ByteOrder.nativeOrder())
+        bb.put(f.data)
+        bb.position(0)
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, f.w, f.h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, bb)
+        fieldTexes[f] = t[0]
+        return t[0]
+    }
+    private val ptA = FloatArray(24 * 4)
+    private val ptB = FloatArray(24 * 4)
     private var uQuad = -1
     private var uWFlip = -1
     private var warpWasOn = false
+    private var uWM0 = -1
+    private var uWM1 = -1
+    private var uWM2 = -1
+    private val wmTex = IntArray(3)
+
+    /** Texturas das áreas desenhadas (cache por imagem + suavidade, as mais antigas saem). */
+    private class WmKey(val bmp: Bitmap, val soft: Int) {
+        override fun equals(other: Any?) = other is WmKey && other.bmp === bmp && other.soft == soft
+        override fun hashCode() = System.identityHashCode(bmp) * 31 + soft
+    }
+
+    private val warpMasks = object : LinkedHashMap<WmKey, Int>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<WmKey, Int>): Boolean {
+            if (size <= 12) return false
+            GLES20.glDeleteTextures(1, intArrayOf(eldest.value), 0)
+            return true
+        }
+    }
+
+    private fun warpMaskTexture(m: WarpMask): Int {
+        val key = WmKey(m.bmp, (m.soft * 100f).toInt())
+        warpMasks[key]?.let { return it }
+        val src = if (m.soft > 0.005f) WarpMaskBlur.soften(m.bmp, m.soft) else m.bmp
+        val t = IntArray(1)
+        GLES20.glGenTextures(1, t, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0])
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, src, 0)
+        if (src !== m.bmp) src.recycle()
+        warpMasks[key] = t[0]
+        return t[0]
+    }
     private val warpZero = FloatArray(12)
+    private val fxtId = floatArrayOf(0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+    private val fxpId = floatArrayOf(0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f)
 
     /** Textura da mídia usada como máscara do preenchimento (0 = sem máscara). Vale só para o próximo desenho. */
     private var maskTex = 0
@@ -155,8 +270,27 @@ class GlDrawer {
         uWA = GLES20.glGetUniformLocation(program, "uWA[0]")
         uWB = GLES20.glGetUniformLocation(program, "uWB[0]")
         uWC = GLES20.glGetUniformLocation(program, "uWC[0]")
+        uPP = GLES20.glGetUniformLocation(program, "uPP[0]")
+        uPQ = GLES20.glGetUniformLocation(program, "uPQ[0]")
+        uPN = GLES20.glGetUniformLocation(program, "uPN")
+        uFA = GLES20.glGetUniformLocation(program, "uFA[0]")
+        uFB = GLES20.glGetUniformLocation(program, "uFB[0]")
+        uFC = GLES20.glGetUniformLocation(program, "uFC[0]")
+        uFN = GLES20.glGetUniformLocation(program, "uFN")
+        uFM = GLES20.glGetUniformLocation(program, "uFM")
+        uRG = GLES20.glGetUniformLocation(program, "uRG")
+        uRM0 = GLES20.glGetUniformLocation(program, "uRM0[0]")
+        uRM1 = GLES20.glGetUniformLocation(program, "uRM1[0]")
+        uRL = GLES20.glGetUniformLocation(program, "uRL")
+        uFT = GLES20.glGetUniformLocation(program, "uFT[0]")
+        uFP = GLES20.glGetUniformLocation(program, "uFP[0]")
+        uDF = GLES20.glGetUniformLocation(program, "uDF")
+        uDS = GLES20.glGetUniformLocation(program, "uDS")
         uQuad = GLES20.glGetUniformLocation(program, "uQuad")
         uWFlip = GLES20.glGetUniformLocation(program, "uWFlip")
+        uWM0 = GLES20.glGetUniformLocation(program, "uWM0")
+        uWM1 = GLES20.glGetUniformLocation(program, "uWM1")
+        uWM2 = GLES20.glGetUniformLocation(program, "uWM2")
         return true
     }
 
@@ -166,6 +300,16 @@ class GlDrawer {
             GLES20.glDeleteTextures(ids.size, ids, 0)
         }
         textures.clear()
+        if (warpMasks.isNotEmpty()) {
+            val ids = warpMasks.values.toIntArray()
+            GLES20.glDeleteTextures(ids.size, ids, 0)
+        }
+        warpMasks.clear()
+        if (fieldTexes.isNotEmpty()) {
+            val ids = fieldTexes.values.toIntArray()
+            GLES20.glDeleteTextures(ids.size, ids, 0)
+        }
+        fieldTexes.clear()
         if (media.isNotEmpty()) {
             val ids = media.values.map { it.id }.toIntArray()
             GLES20.glDeleteTextures(ids.size, ids, 0)
@@ -183,11 +327,34 @@ class GlDrawer {
         program = 0
     }
 
-    fun draw(f: FrameSnap, width: Int, height: Int) {
+    /** Desenha [f] num quadro fora da tela [w]x[h] com fundo transparente e devolve como Bitmap (null se falhar). */
+    fun renderToBitmap(f: FrameSnap, w: Int, h: Int): Bitmap? {
+        val fbo = makeFbo(w, h) ?: return null
+        try {
+            draw(f, w, h, 0f)
+            val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+            GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+            buf.rewind()
+            val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            raw.copyPixelsFromBuffer(buf)
+            // a leitura começa por baixo: vira de cima para baixo
+            val m = Matrix()
+            m.postScale(1f, -1f)
+            val out = Bitmap.createBitmap(raw, 0, 0, w, h, m, false)
+            if (out !== raw) raw.recycle()
+            return out
+        } finally {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            freeFbo(fbo)
+        }
+    }
+
+    fun draw(f: FrameSnap, width: Int, height: Int, clearAlpha: Float = 1f) {
         GLES20.glViewport(0, 0, width, height)
         val bg = f.background
         GLES20.glClearColor(
-            Color.red(bg) / 255f, Color.green(bg) / 255f, Color.blue(bg) / 255f, 1f
+            Color.red(bg) / 255f * clearAlpha, Color.green(bg) / 255f * clearAlpha,
+            Color.blue(bg) / 255f * clearAlpha, clearAlpha
         )
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         if (f.layers.isEmpty()) return
@@ -201,6 +368,12 @@ class GlDrawer {
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniform1i(uTex, 0)
         GLES20.glUniform1i(uMask, 1)
+        GLES20.glUniform1i(uWM0, 2)
+        GLES20.glUniform1i(uWM1, 3)
+        GLES20.glUniform1i(uWM2, 4)
+        GLES20.glUniform1i(uDF, 5)
+        GLES20.glUniform1i(uRL, 6)
+        GLES20.glUniform4f(uDS, 0f, 0f, 1f, 1f)
         GLES20.glUniform1f(uUseMask, 0f)
 
         GLES20.glUniform2f(uView, width.toFloat(), height.toFloat())
@@ -236,7 +409,7 @@ class GlDrawer {
                 val gy = 1f + 2f * rv
                 // o contorno é calculado UMA vez (num quadro pequeno guardado em cache) e depois é só uma textura
                 val rim = rimFbo(l, src, tex, qw, qh, ru, rv, gx, gy)
-                if (rim != null) drawQuad(l, rim.tex, width, height, offX, offY, 1f, gx, gy)
+                if (rim != null) drawQuad(l, rim.tex, width, height, offX, offY, 1f, gx, gy, false)
             }
             if (rimPass == 1) return
             val fillTex = if (l.media && l.fillMode != 0 && !(l.fillMode == 3 && l.fillBmp == null)) {
@@ -257,24 +430,113 @@ class GlDrawer {
     /** [flip] 1 vira a textura de cabeça para baixo (os quadros fora da tela nascem de ponta-cabeça). */
     private fun drawQuad(
         l: LayerSnap, tex: Int, width: Int, height: Int, offX: Float, offY: Float, flip: Float,
-        growX: Float = 1f, growY: Float = 1f
+        growX: Float = 1f, growY: Float = 1f, warpOn: Boolean = true
     ) {
+        // distorção (categoria Distorção): na camada em si e no quadro do grupo; nunca no contorno (borda)
+        val wp = l.warp
+        val warpUse = warpOk && warpOn && wp != null && wp.v.size >= 36
+        dfTex = 0
+        if (warpUse && wp!!.field != null) dfTex = fieldTexture(wp.field)
+        // Rig de boneco: o quadro cresce para os braços e pernas poderem passar da caixa original do objeto
+        val rigOn = warpUse && wp!!.rig != null && wp.rigV != null
+        rigTexId = if (rigOn) rigTexture(wp!!.rig!!) else 0
+        val rgrow = if (rigOn) 2f else 1f
+        val gX = growX * rgrow
+        val gY = growY * rgrow
+        if (warpUse) {
+            // texturas das áreas desenhadas: criadas antes de ligar a textura da camada (criar mexe na unidade 0)
+            for (i in 0..2) {
+                val m = wp!!.masks[i]
+                wmTex[i] = if (m != null) warpMaskTexture(m) else 0
+            }
+        }
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
         // texto: a opacidade da cor vale para o texto todo (formas já levam isso na textura)
         val alpha = if (l.source is TextSource) l.opacity * l.fillAlpha else l.opacity
         GLES20.glUniform1f(uAlpha, alpha.coerceIn(0f, 1f))
         GLES20.glUniform1f(uFlip, flip)
-        // distorção (categoria Distorção): só na camada em si, nunca no contorno (que usa quad maior)
-        val wp = l.warp
-        if (warpOk && wp != null && growX == 1f && growY == 1f && wp.size >= 36) {
-            GLES20.glUniform4fv(uWA, 3, wp, 0)
-            GLES20.glUniform4fv(uWB, 3, wp, 12)
-            GLES20.glUniform4fv(uWC, 3, wp, 24)
-            GLES20.glUniform2f(uQuad, l.w * width, l.h * height)
+        if (warpUse) {
+            val wv = wp!!.v
+            GLES20.glUniform4fv(uWA, 3, wv, 0)
+            GLES20.glUniform4fv(uWB, 3, wv, 12)
+            GLES20.glUniform4fv(uWC, 3, wv, 24)
+            if (dfTex != 0) {
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE5)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, dfTex)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glUniform4f(uDS, wp.fieldAmount, 1f, wp.field!!.w.toFloat(), wp.field.h.toFloat())
+            } else {
+                GLES20.glUniform4f(uDS, 0f, 0f, 1f, 1f)
+            }
+            val pp = wp.pts
+            if (pp != null && wp.count > 0) {
+                for (j in 0 until wp.count) {
+                    ptA[j * 4] = pp[j * 8]
+                    ptA[j * 4 + 1] = pp[j * 8 + 1]
+                    ptA[j * 4 + 2] = pp[j * 8 + 2]
+                    ptA[j * 4 + 3] = pp[j * 8 + 3]
+                    ptB[j * 4] = pp[j * 8 + 4]
+                    ptB[j * 4 + 1] = pp[j * 8 + 5]
+                    ptB[j * 4 + 2] = pp[j * 8 + 6]
+                    ptB[j * 4 + 3] = 0f
+                }
+                GLES20.glUniform4fv(uPP, wp.count, ptA, 0)
+                GLES20.glUniform4fv(uPQ, wp.count, ptB, 0)
+                GLES20.glUniform1f(uPN, wp.count.toFloat())
+            } else {
+                GLES20.glUniform1f(uPN, 0f)
+            }
+            for (i in 0..2) {
+                if (wmTex[i] != 0) {
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE2 + i)
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, wmTex[i])
+                }
+            }
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            val fxa = wp.fx
+            if (fxa != null && wp.fxCount > 0) {
+                GLES20.glUniform4fv(uFA, 3, fxa, 0)
+                GLES20.glUniform4fv(uFB, 3, fxa, 12)
+                GLES20.glUniform4fv(uFC, 3, fxa, 24)
+                GLES20.glUniform1f(uFN, wp.fxCount.toFloat())
+                val fmv = wp.fxm
+                GLES20.glUniform3f(uFM, fmv?.get(0) ?: -1f, fmv?.get(1) ?: -1f, fmv?.get(2) ?: -1f)
+                GLES20.glUniform4fv(uFT, 3, wp.fxt ?: fxtId, 0)
+                GLES20.glUniform2fv(uFP, 3, wp.fxp ?: fxpId, 0)
+            } else {
+                GLES20.glUniform1f(uFN, 0f)
+            }
+            GLES20.glUniform2f(uQuad, l.w * width * gX, l.h * height * gY)
+            if (rigOn) {
+                val rg = wp.rig!!
+                val parts = RigTemplates.parts(rg.template)
+                val ar = (l.w * width) / (l.h * height).coerceAtLeast(1e-3f)
+                RigMath.poseMatrices(rg, wp.rigV!!, ar, rigPose)
+                // do mais atrás para o mais à frente; o shader usa a matriz INVERSA (de onde buscar cada ponto)
+                val order = parts.indices.sortedBy { parts[it].z }
+                for ((n, k) in order.withIndex()) {
+                    System.arraycopy(rigPose, k * 6, rigTmp, 0, 6)
+                    RigMath.invert(rigTmp, rigInv)
+                    rm0[n * 4] = rigInv[0]; rm0[n * 4 + 1] = rigInv[1]; rm0[n * 4 + 2] = rigInv[2]; rm0[n * 4 + 3] = rigInv[3]
+                    rm1[n * 4] = rigInv[4]; rm1[n * 4 + 1] = rigInv[5]; rm1[n * 4 + 2] = (k + 1).toFloat(); rm1[n * 4 + 3] = 0f
+                }
+                GLES20.glUniform4fv(uRM0, 16, rm0, 0)
+                GLES20.glUniform4fv(uRM1, 16, rm1, 0)
+                GLES20.glUniform4f(uRG, parts.size.toFloat(), 0f, rgrow, rgrow)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE6)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, rigTexId)
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            } else {
+                GLES20.glUniform4f(uRG, 0f, 0f, 1f, 1f)
+            }
             GLES20.glUniform1f(uWFlip, flip)
             warpWasOn = true
         } else if (warpWasOn && warpOk) {
             GLES20.glUniform4fv(uWA, 3, warpZero, 0)
+            GLES20.glUniform1f(uPN, 0f)
+            GLES20.glUniform1f(uFN, 0f)
+            GLES20.glUniform4f(uRG, 0f, 0f, 1f, 1f)
+            GLES20.glUniform4f(uDS, 0f, 0f, 1f, 1f)
             warpWasOn = false
         }
         if (maskTex != 0) {
@@ -290,7 +552,7 @@ class GlDrawer {
         GLES20.glUniform4f(
             uBox,
             (l.x + l.w / 2f) * width - offX, (l.y + l.h / 2f) * height - offY,
-            l.w * width / 2f * growX, l.h * height / 2f * growY
+            l.w * width / 2f * gX, l.h * height / 2f * gY
         )
         val rx = Math.toRadians(l.rotX.toDouble())
         val ry = Math.toRadians(l.rotY.toDouble())
@@ -1014,11 +1276,32 @@ class GlDrawer {
             uniform vec4 uWA[3];  // distorção: por slot (até 3 efeitos): tipo, p0, p1, p2
             uniform vec4 uWB[3];  // p3..p6
             uniform vec4 uWC[3];  // p7..p10
+            uniform vec4 uPP[24]; // pontos de esticar: x, y, raio, suavidade
+            uniform vec4 uPQ[24]; // dx, dy, índice da área (-1 = nenhuma), reserva
+            uniform float uPN;    // quantos pontos
+            uniform vec4 uFA[3];  // efeitos por cima (JJK): tipo, p0, p1, p2
+            uniform vec4 uFB[3];  // p3..p6
+            uniform vec4 uFC[3];  // p7..p10
+            uniform float uFN;    // quantos
+            uniform vec3 uFM;     // índice da área desenhada de cada efeito (-1 = nenhuma)
+            uniform vec4 uFT[3];  // área desenhada: mover x, y, girar (rad), tamanho
+            uniform vec2 uFP[3];  // centro da área desenhada
+            uniform sampler2D uDF; // deformação pintada (Dissolver): 16 bits por eixo
+            uniform sampler2D uRL; // Rig: mapa das partes (1 byte por ponto)
+            uniform vec4 uRG;      // Rig: x = nº de partes, zw = quanto o quadro cresceu
+            uniform vec4 uRM0[16]; // Rig: inversa de cada parte (a, b, c, d), do fundo para a frente
+            uniform vec4 uRM1[16]; // Rig: (tx, ty, número da parte, 0)
+            uniform vec4 uDS;      // quantidade, ligado, largura e altura da grade
+            uniform sampler2D uWM0; // área desenhada do slot 0, 1 e 2 (alfa = onde o efeito age)
+            uniform sampler2D uWM1;
+            uniform sampler2D uWM2;
             uniform vec2 uQuad;   // tamanho da camada na tela (px)
             uniform float uWFlip; // 1 = textura de quadro fora da tela (nasce de ponta-cabeça)
             const float PI = 3.14159265;
             const float TAU = 6.28318531;
             float gMask;
+            float gFix; // 1 = há uma área desenhada: disfarça os buracos que a onda abre
+            float gFixIdx; // qual área desenhada (para achar a emenda dela)
 
             vec2 rot2(vec2 p, float a) {
                 float c = cos(a);
@@ -1077,9 +1360,10 @@ class GlDrawer {
                     if (B.z > 0.0) fall *= 1.0 - smoothstep(0.0, B.z, r);
                     return P + d / r * (A.w * w * fall);
                 } else if (k < 3.5) {
-                    // 3 REDEMOINHO: A=(k, cx, cy, raio) B=(ângulo)
+                    // 3 REDEMOINHO: A=(k, cx, cy, raio) B=(ângulo, esticar raio X, esticar raio Y)
                     vec2 d = P - c0;
-                    float t = clamp(1.0 - length(d) / A.w, 0.0, 1.0);
+                    vec2 st = vec2(B.y > 0.001 ? B.y : 1.0, B.z > 0.001 ? B.z : 1.0);
+                    float t = clamp(1.0 - length(d / st) / A.w, 0.0, 1.0);
                     return c0 + rot2(d, -B.x * t * t * (3.0 - 2.0 * t));
                 } else if (k < 4.5) {
                     // 4 PINÇAR/SALIÊNCIAS: A=(k, cx, cy, raio) B=(quantidade -1..1)
@@ -1199,28 +1483,365 @@ class GlDrawer {
                 return P;
             }
 
+            float areaAt(int i, vec2 uv) {
+                if (i == 0) return texture2D(uWM0, uv).a;
+                if (i == 1) return texture2D(uWM1, uv).a;
+                return texture2D(uWM2, uv).a;
+            }
+
+            vec2 dfDec(vec4 t) {
+                return vec2((t.r * 255.0 * 256.0 + t.g * 255.0) / 65535.0, (t.b * 255.0 * 256.0 + t.a * 255.0) / 65535.0) - 0.5;
+            }
+
+            // busca da deformação pintada, misturando as 4 células vizinhas (cada uma lida sem filtro e decodificada)
+            vec2 dfAt(vec2 uv) {
+                vec2 g = uv * uDS.zw - 0.5;
+                vec2 i0 = floor(g);
+                vec2 f = g - i0;
+                vec2 inv = 1.0 / uDS.zw;
+                vec2 a = dfDec(texture2D(uDF, (i0 + vec2(0.5, 0.5)) * inv));
+                vec2 b = dfDec(texture2D(uDF, (i0 + vec2(1.5, 0.5)) * inv));
+                vec2 c = dfDec(texture2D(uDF, (i0 + vec2(0.5, 1.5)) * inv));
+                vec2 d = dfDec(texture2D(uDF, (i0 + vec2(1.5, 1.5)) * inv));
+                return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+            }
+
             // uv da camada (origem no topo) -> uv de onde ler; gMask apaga o que veio de fora da camada
             vec2 warpUV(vec2 uv) {
                 float m = min(uQuad.x, uQuad.y);
                 vec2 sc = uQuad / m;
                 vec2 P = (uv - 0.5) * sc;
+                gFix = 0.0;
                 for (int i = 0; i < 3; i++) {
                     if (uWA[i].x < 0.5) break;
+                    vec2 P0 = P;
                     P = warpOne(P, uWA[i], uWB[i], uWC[i], sc);
+                    if (uWC[i].w > 0.5) {
+                        P = mix(P0, P, areaAt(i, P0 / sc + 0.5)); // só age na área desenhada
+                        gFix = 1.0;
+                        gFixIdx = float(i);
+                    }
+                }
+                for (int j = 0; j < 24; j++) {
+                    if (float(j) >= uPN) break;
+                    vec4 pa = uPP[j];
+                    vec4 pb = uPQ[j];
+                    vec2 pc = (pa.xy - 0.5) * sc;
+                    float tt = clamp(1.0 - length(P - pc) / max(pa.z, 0.001), 0.0, 1.0);
+                    float ww = pow(tt * tt * (3.0 - 2.0 * tt), mix(2.2, 0.7, pa.w));
+                    vec2 Pn = P - pb.xy * ww;
+                    if (pb.z > -0.5) {
+                        Pn = mix(P, Pn, areaAt(int(pb.z + 0.5), P / sc + 0.5));
+                        gFix = 1.0;
+                        gFixIdx = pb.z;
+                    }
+                    P = Pn;
+                }
+                if (uDS.y > 0.5) {
+                    vec2 uvq = clamp(P / sc + 0.5, 0.0, 1.0);
+                    P += dfAt(uvq) * uDS.x * sc;
                 }
                 vec2 r = P / sc + 0.5;
                 vec2 e = clamp(r * uQuad + 0.5, 0.0, 1.0) * clamp((1.0 - r) * uQuad + 0.5, 0.0, 1.0);
                 gMask = e.x * e.y;
                 return r;
             }
+
+            // ---------- efeitos desenhados por cima da camada (Black Flash, Impacto, Fumaça, Aura, Cortes) ----------
+            float fh(float n) { return fract(sin(n * 12.9898 + 78.233) * 43758.5453); }
+            float fh2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+            float fnoise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                f = f * f * (3.0 - 2.0 * f);
+                return mix(mix(fh2(i), fh2(i + vec2(1.0, 0.0)), f.x), mix(fh2(i + vec2(0.0, 1.0)), fh2(i + vec2(1.0, 1.0)), f.x), f.y);
+            }
+            float ffbm(vec2 p) {
+                float s = 0.0;
+                float a = 0.5;
+                for (int i = 0; i < 5; i++) {
+                    s += a * fnoise(p);
+                    p = p * 2.03 + vec2(17.1, 9.3);
+                    a *= 0.5;
+                }
+                return s;
+            }
+            vec3 fhsv(float h, float s, float v) {
+                vec3 k = clamp(abs(fract(h + vec3(0.0, 0.6666667, 0.3333333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+                return v * mix(vec3(1.0), k, s);
+            }
+            // pré-multiplicado: "por cima" (ov sobre o)
+            vec4 fxOver(vec4 o, vec4 ov) { return ov + o * (1.0 - ov.a); }
+
+            vec4 fxBlack(vec4 o, vec2 q, vec2 sc, vec4 a, vec4 b, vec4 c) {
+                float t = a.y; float inten = a.z; float cnt = a.w;
+                float thick = b.x; vec2 ctr = vec2(b.y, b.z) * sc; float seed = b.w;
+                float flash = c.x; float glow = c.y; float len = c.z; float jit = c.w;
+                float ft = floor(t * 12.0);
+                float flick = 0.78 + 0.22 * fh(ft * 1.37 + seed);
+                vec2 r = q - ctr;
+                float rl = length(r);
+                float core = 0.0;
+                float gw = 0.0;
+                for (int i = 0; i < 12; i++) {
+                    if (float(i) >= cnt) break;
+                    float fi = float(i);
+                    float ang = fh(fi * 3.7 + seed * 1.3) * TAU + (fh(fi + seed + ft * 0.37) - 0.5) * 0.12;
+                    vec2 d = vec2(cos(ang), sin(ang));
+                    vec2 n = vec2(-d.y, d.x);
+                    float al = dot(r, d);
+                    float L = len * (0.5 + 0.8 * fh(fi * 9.1 + seed));
+                    if (al < 0.0 || al > L) continue;
+                    float pp = dot(r, n);
+                    float u = al / L;
+                    float off = (fnoise(vec2(al * 9.0, fi * 13.0 + ft * 1.7)) - 0.5) * 2.0
+                              + (fnoise(vec2(al * 23.0, fi * 5.0 + ft * 2.9)) - 0.5) * 0.8;
+                    off *= jit * 0.12 * (0.25 + u);
+                    float dist = abs(pp - off);
+                    float w = thick * 0.035 * (1.0 - u * 0.8) + 0.003;
+                    float fade = 1.0 - smoothstep(0.85, 1.0, u);
+                    core = max(core, smoothstep(w, w * 0.6, dist) * fade);
+                    gw = max(gw, exp(-dist / (glow * 0.04 + 0.002)) * (1.0 - u * 0.6) * fade);
+                }
+                float k = inten * flick;
+                o.rgb *= 1.0 - 0.45 * k * gw;
+                vec3 red = vec3(0.95, 0.05, 0.12);
+                float ga = clamp(gw * k * 0.9, 0.0, 1.0);
+                o = fxOver(o, vec4(red * ga, ga * 0.85));
+                o = fxOver(o, vec4(0.0, 0.0, 0.0, clamp(core * k, 0.0, 1.0)));
+                float fl = flash * k * exp(-rl * 1.8) * (0.55 + 0.45 * fh(ft + seed));
+                o += vec4(vec3(1.0, 0.45, 0.5) * fl, fl * 0.7);
+                return o;
+            }
+
+            vec4 fxImpact(vec4 o, vec2 q, vec2 sc, vec4 a, vec4 b, vec4 c) {
+                float t = a.y; float inten = a.z; float lines = a.w;
+                float inner = b.x; vec2 ctr = vec2(b.y, b.z) * sc; float inv = b.w;
+                float contrast = c.x; float flash = c.y; float seed = c.z; float lcol = c.w;
+                float ft = floor(t * 12.0);
+                vec3 rgb = o.rgb / max(o.a, 0.001);
+                rgb = mix(rgb, 1.0 - rgb, clamp(inv * inten, 0.0, 1.0));
+                float l = dot(rgb, vec3(0.299, 0.587, 0.114));
+                rgb = mix(rgb, vec3(step(0.5, l)), clamp(contrast * inten, 0.0, 1.0));
+                o.rgb = rgb * o.a;
+                vec2 r = q - ctr;
+                float rl = length(r);
+                float n = 24.0 + lines * 1.2;
+                float cell = (atan(r.y, r.x) / TAU + 0.5) * n;
+                float id = floor(cell);
+                float f = fract(cell) - 0.5;
+                float hh = fh(id * 1.7 + seed + ft * 5.3);
+                float hw = fh(id * 4.1 + seed * 2.0 + ft * 3.1);
+                float hs = fh(id * 2.3 + seed + ft * 1.9);
+                float present = step(0.3, hh) * step(0.5, lines);
+                float width = 0.12 + 0.38 * hw;
+                float start = inner * (0.7 + 0.6 * hs);
+                float la = present * smoothstep(width, width * 0.55, abs(f)) * smoothstep(start, start + 0.05, rl) * clamp(inten, 0.0, 1.0);
+                vec3 lc = vec3(1.0 - lcol);
+                o = fxOver(o, vec4(lc * la, la));
+                float fl = flash * inten * exp(-rl * 2.0);
+                o += vec4(vec3(fl), fl);
+                return o;
+            }
+
+            vec4 fxSmoke(vec4 o, vec2 q, vec2 fu, vec4 a, vec4 b, vec4 c) {
+                float t = a.y; float opac = a.z; float scl = a.w;
+                float turb = b.x; float cover = b.y; float bias = b.z; float bright = b.w;
+                float seed = c.x; float soft = c.y; float wind = c.z;
+                vec2 p = q * scl;
+                p.y += t * 0.35;
+                p.x += t * wind * 0.3 + seed * 7.0;
+                vec2 w1 = vec2(ffbm(p * 1.3 + vec2(0.0, t * 0.15)), ffbm(p * 1.3 + vec2(5.2, 1.3) - t * 0.1));
+                float nz = ffbm(p + turb * 2.0 * (w1 - 0.5));
+                float edge = mix(0.8, 0.25, cover);
+                float dens = smoothstep(edge, edge + soft * 0.4 + 0.03, nz);
+                float g = bias >= 0.0 ? mix(1.0, fu.y, bias) : mix(1.0, 1.0 - fu.y, -bias);
+                dens *= g;
+                float al = clamp(dens * opac, 0.0, 1.0);
+                vec3 col = vec3(mix(bright * 0.6, bright, nz));
+                return fxOver(o, vec4(col * al, al));
+            }
+
+            // silhueta da aura: o desenho da área (se houver) ou a transparência da camada
+            vec4 gAT = vec4(0.0, 0.0, 0.0, 1.0);
+            vec2 gAP = vec2(0.5);
+            vec2 gASC = vec2(1.0);
+            float auraSrc(vec2 tv, float mi) {
+                if (mi < -0.5) return texture2D(uTex, tv).a;
+                vec2 lv = vec2(tv.x, mix(tv.y, 1.0 - tv.y, uWFlip));
+                // mover / girar / mudar o tamanho do desenho (a busca faz o caminho inverso)
+                vec2 p = (lv - gAP - gAT.xy) * gASC;
+                float cs = cos(gAT.z);
+                float sn = sin(gAT.z);
+                p = vec2(cs * p.x + sn * p.y, -sn * p.x + cs * p.y) / gAT.w;
+                lv = p / gASC + gAP;
+                if (lv.x < 0.0 || lv.x > 1.0 || lv.y < 0.0 || lv.y > 1.0) return 0.0;
+                return areaAt(int(mi + 0.5), lv);
+            }
+
+            vec4 fxDomain(vec4 o, vec4 a, vec4 b, vec4 c, float mi) {
+                float t = a.y; float inten = a.z; float R = a.w * 2.5;
+                float hue = b.x; float sat = b.y; float flick = b.z; float wob = b.w;
+                float seed = c.x; float core = c.y; float ink = c.w;
+                float ft = floor(t * 12.0);
+                float k = inten * (1.0 - flick * 0.35 * fh(ft + seed));
+                float sp = step(1.5, c.z); // 1 = SPLASH (labaredas grossas que sobem)
+                float dn = mix(1.0, -1.0, uWFlip);
+                vec2 lift = vec2(0.0, dn * wob * R * 0.8 * sp);
+                float cen = auraSrc(vTex, mi);
+                float acc = cen * 0.6;
+                float wsum = 0.6;
+                float rot = 0.2;
+                float rj = 0.5;
+                for (int i = 0; i < 12; i++) {
+                    for (int j = 0; j < 8; j++) {
+                        float fj = (float(j) + rj) / 8.0;
+                        float ang = float(i) * 0.5236 + rot + float(j) * 0.2618 * 1.0;
+                        vec2 d = vec2(cos(ang), sin(ang));
+                        float wt = 0.4 + fj;
+                        acc += auraSrc(vTex + d * R * fj + lift * fj, mi) * wt;
+                        wsum += wt;
+                    }
+                }
+                float best = acc / wsum;
+                vec2 nq = mix(vTex * 5.0, vec2(vTex.x * 4.0, vTex.y * 2.2), sp) + vec2(seed, mix(t * 0.6, -dn * t * 0.7, sp));
+                float thr = 0.13 + (ffbm(nq) - 0.5) * (0.07 + wob * 0.12 + sp * (0.12 + wob * 0.12))
+                          + (fnoise(vTex * 42.0 + vec2(ft * 1.3, seed)) - 0.5) * (0.012 + sp * 0.016);
+                float d = best - thr;
+                float inside = smoothstep(-0.004, 0.004, d);
+                float w = 0.02 + ink * 0.07 + sp * 0.012;
+                float inkA = inside * (1.0 - smoothstep(w * 0.55, w, d));
+                float glowA = inside * exp(-max(d - w * 0.6, 0.0) / 0.09) * 0.85;
+                float outer = (1.0 - inside) * exp(d / 0.025) * 0.6;
+                vec3 col = fhsv(hue, sat, 1.0);
+                col = mix(col, vec3(1.0), core * glowA * glowA * 0.6);
+                float fill = mix(glowA + outer + inside * 0.14, inside * (0.4 + 0.55 * exp(-max(d - w * 0.6, 0.0) / 0.14)) + outer * 0.5, sp);
+                float ga = clamp(fill * k, 0.0, 1.0);
+                float ia = clamp(inkA * k, 0.0, 1.0);
+                vec4 ov = (vec4(0.0, 0.0, 0.0, ia) + vec4(col * ga, ga) * (1.0 - ia)) * (1.0 - cen);
+                return ov + o * (1.0 - ov.a);
+            }
+
+            vec4 fxAura(vec4 o, vec4 a, vec4 b, vec4 c, float mi) {
+                if (c.z > 0.5) return fxDomain(o, a, b, c, mi);
+                float cen = auraSrc(vTex, mi);
+                float t = a.y; float inten = a.z; float rad = a.w;
+                float hue = b.x; float sat = b.y; float flick = b.z; float rise = b.w;
+                float seed = c.x; float core = c.y;
+                float ft = floor(t * 12.0);
+                float dn = mix(1.0, -1.0, uWFlip);
+                float k = inten * (1.0 - flick * 0.5 * fh(ft + seed));
+                float best = 0.0;
+                for (int i = 0; i < 16; i++) {
+                    float ang = float(i) * 0.3927;
+                    vec2 d = vec2(cos(ang), sin(ang));
+                    float wob = 0.55 + 0.9 * fnoise(d * 3.0 + vec2(seed, t * 2.0 * (0.3 + rise)));
+                    for (int j = 1; j <= 5; j++) {
+                        float fj = clamp(float(j) / 5.0 + (fh2(vTex * 431.0 + float(i)) - 0.5) * 0.18, 0.05, 1.0);
+                        vec2 pp = vTex + d * rad * wob * fj + vec2(0.0, dn * rise * rad * 0.9 * fj);
+                        float sa = auraSrc(pp, mi);
+                        best = max(best, sa * (1.0 - fj * 0.9));
+                    }
+                }
+                float au = clamp(best * (1.0 - cen) * k, 0.0, 1.0);
+                vec3 col = fhsv(hue, sat, 1.0);
+                col = mix(col, vec3(1.0), core * au * au);
+                vec4 ov = vec4(col * au, au);
+                return ov + o * (1.0 - ov.a);
+            }
+
+            vec4 fxSlash(vec4 o, vec2 q, vec2 sc, vec4 a, vec4 b, vec4 c) {
+                float t = a.y; float inten = a.z; float cnt = a.w;
+                float thick = b.x; vec2 ctr = vec2(b.y, b.z) * sc; float ang0 = b.w;
+                float seed = c.x; float glow = c.y; float len = c.z; float hue = c.w;
+                float ft = floor(t * 12.0);
+                float flick = 0.7 + 0.3 * fh(ft * 2.1 + seed);
+                vec2 r = q - ctr;
+                float core = 0.0;
+                float gw = 0.0;
+                for (int i = 0; i < 10; i++) {
+                    if (float(i) >= cnt) break;
+                    float fi = float(i);
+                    float ang = ang0 + (fh(fi * 5.1 + seed) - 0.5) * 0.9;
+                    vec2 d = vec2(cos(ang), sin(ang));
+                    vec2 n = vec2(-d.y, d.x);
+                    float off = (fh(fi * 7.7 + seed * 1.1 + floor(ft / 3.0)) - 0.5) * 0.5;
+                    float al = dot(r, d);
+                    float pp = dot(r, n) - off;
+                    float L = len * (0.6 + 0.6 * fh(fi * 2.9 + seed));
+                    float u = abs(al) / L;
+                    if (u > 1.0) continue;
+                    float dist = abs(pp);
+                    float w = (thick * 0.018 + 0.002) * (1.0 - u * u);
+                    float vis = step(0.25, fh(fi + ft * 1.3 + seed));
+                    core = max(core, smoothstep(w, w * 0.3, dist) * vis);
+                    gw = max(gw, exp(-dist / (glow * 0.03 + 0.002)) * (1.0 - u) * vis * 0.7);
+                }
+                float k = inten * flick;
+                vec3 gc = fhsv(hue, 0.7, 1.0);
+                float ga = clamp(gw * k, 0.0, 1.0);
+                o = fxOver(o, vec4(gc * ga, ga * 0.8));
+                float ca = clamp(core * k, 0.0, 1.0);
+                return fxOver(o, vec4(vec3(ca), ca));
+            }
+
+            vec4 fxStack(vec4 o) {
+                vec2 sc = uQuad / min(uQuad.x, uQuad.y);
+                vec2 fu = vec2(vTex.x, mix(vTex.y, 1.0 - vTex.y, uWFlip));
+                vec2 q = fu * sc;
+                for (int i = 0; i < 3; i++) {
+                    if (float(i) >= uFN) break;
+                    vec4 a = uFA[i];
+                    vec4 b = uFB[i];
+                    vec4 c = uFC[i];
+                    if (a.x < 1.5) o = fxBlack(o, q, sc, a, b, c);
+                    else if (a.x < 2.5) o = fxImpact(o, q, sc, a, b, c);
+                    else if (a.x < 3.5) o = fxSmoke(o, q, fu, a, b, c);
+                    else if (a.x < 4.5) {
+                        gAT = uFT[i];
+                        gAP = uFP[i];
+                        gASC = sc;
+                        o = fxAura(o, a, b, c, uFM[i]);
+                    }
+                    else o = fxSlash(o, q, sc, a, b, c);
+                }
+                return clamp(o, 0.0, 1.0);
+            }
+
+            vec2 rigTv(vec2 lu) { return vec2(lu.x, mix(lu.y, 1.0 - lu.y, uWFlip)); }
+
+            // Rig: cada parte do boneco é lida da imagem original pela transformação inversa da pose
+            vec4 rigSample(vec2 lu) {
+                vec4 acc = vec4(0.0);
+                if (lu.x >= 0.0 && lu.x <= 1.0 && lu.y >= 0.0 && lu.y <= 1.0) {
+                    float l0 = texture2D(uRL, lu).r * 255.0;
+                    if (l0 < 0.5) acc = texture2D(uTex, rigTv(lu));
+                }
+                for (int i = 0; i < 16; i++) {
+                    if (float(i) >= uRG.x) break;
+                    vec4 m0 = uRM0[i];
+                    vec4 m1 = uRM1[i];
+                    vec2 q = vec2(m0.x * lu.x + m0.y * lu.y + m1.x, m0.z * lu.x + m0.w * lu.y + m1.y);
+                    if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) continue;
+                    float lab = texture2D(uRL, q).r * 255.0;
+                    if (abs(lab - m1.z) < 0.5) {
+                        vec4 tc = texture2D(uTex, rigTv(q));
+                        acc = tc + acc * (1.0 - tc.a);
+                    }
+                }
+                return acc;
+            }
             #endif
             void main() {
                 vec2 uv = vTex;
                 float wmask = 1.0;
+                vec2 rigLu = vec2(vTex.x, mix(vTex.y, 1.0 - vTex.y, uWFlip));
                 #ifdef MM_WARP
-                if (uWA[0].x > 0.5) {
+                rigLu = (rigLu - 0.5) * uRG.zw + 0.5; // o quadro do Rig é maior que o objeto
+                if (uWA[0].x > 0.5 || uPN > 0.5 || uDS.y > 0.5) {
                     // distorção (efeitos da categoria Distorção): trabalha no espaço da camada, sem o giro do quadro fora da tela
-                    vec2 lu = warpUV(vec2(vTex.x, mix(vTex.y, 1.0 - vTex.y, uWFlip)));
+                    vec2 lu = warpUV(rigLu);
+                    rigLu = lu;
                     uv = vec2(lu.x, mix(lu.y, 1.0 - lu.y, uWFlip));
                     wmask = gMask;
                 }
@@ -1229,7 +1850,10 @@ class GlDrawer {
                     uv = (floor(uv * uFx.z) + 0.5) / uFx.z;
                 }
                 vec4 c = texture2D(uTex, uv);
-                if (uFx.y > 0.0) {
+                #ifdef MM_WARP
+                if (uRG.x > 0.5) c = rigSample(rigLu);
+                #endif
+                if (uFx.y > 0.0 && uRG.x < 0.5) {
                     float r = uFx.y;
                     vec4 s = c;
                     s += texture2D(uTex, uv + vec2(r, 0.0));
@@ -1243,6 +1867,36 @@ class GlDrawer {
                     c = s / 9.0;
                 }
                 c *= wmask;
+                #ifdef MM_WARP
+                if (gFix > 0.5 && uFx.z < 0.5 && uRG.x < 0.5) {
+                    // "maquiagem": onde a onda deixou um buraco (a imagem original tinha cor ali, a deformada não),
+                    // pinta com o tom médio da vizinhança original (pele, cabelo...), sem deixar ponto nem corte
+                    vec4 o = texture2D(uTex, vTex);
+                    float miss = o.a - c.a;
+                    // só perto da emenda do desenho da área: o resto é deformação de verdade e não pode ser preenchido
+                    vec2 fuz = vec2(vTex.x, mix(vTex.y, 1.0 - vTex.y, uWFlip));
+                    int fi = int(gFixIdx + 0.5);
+                    float mn = areaAt(fi, fuz);
+                    float mx = mn;
+                    for (int i = 0; i < 8; i++) {
+                        float ang = float(i) * 0.7854;
+                        float mv = areaAt(fi, fuz + vec2(cos(ang), sin(ang)) * 0.03);
+                        mn = min(mn, mv);
+                        mx = max(mx, mv);
+                    }
+                    if (miss > 0.01 && mx - mn > 0.2) {
+                        vec4 acc = o * 2.0;
+                        for (int i = 0; i < 8; i++) {
+                            float ang = float(i) * 0.7854;
+                            vec2 d = vec2(cos(ang), sin(ang)) * 0.02;
+                            acc += texture2D(uTex, vTex + d);
+                            acc += texture2D(uTex, vTex + d * 2.5);
+                        }
+                        vec3 tone = acc.rgb / max(acc.a, 0.001);
+                        c += vec4(tone * miss, miss);
+                    }
+                }
+                #endif
                 if (uUseMask > 1.5) {
                     // contorno: maior opacidade da silhueta num anel em volta (uv da mídia; fora do quadro = vazio)
                     vec2 m0 = (vTex - 0.5) * uGrow + 0.5;
@@ -1273,7 +1927,11 @@ class GlDrawer {
                 rgb = mix(rgb, 1.0 - rgb, uFx.x);
                 float v = 1.0 - uFx.w * smoothstep(0.35, 0.95, length(vTex - 0.5) * 1.414);
                 rgb = clamp(rgb * v, 0.0, 1.0);
-                gl_FragColor = vec4(rgb * a, a) * uAlpha;
+                vec4 oc = vec4(rgb * a, a);
+                #ifdef MM_WARP
+                if (uFN > 0.5) oc = fxStack(oc);
+                #endif
+                gl_FragColor = oc * uAlpha;
             }
         """
     }

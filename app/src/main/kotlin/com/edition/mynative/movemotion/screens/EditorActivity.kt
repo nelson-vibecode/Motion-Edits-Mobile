@@ -32,6 +32,9 @@ class EditorActivity : AppCompatActivity() {
         }
 
         com.edition.mynative.movemotion.engine.FxSettings.load(this)
+        binding.btnInfo.setOnClickListener {
+            startActivity(android.content.Intent(this, InfoActivity::class.java))
+        }
         binding.btnSettings.setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }

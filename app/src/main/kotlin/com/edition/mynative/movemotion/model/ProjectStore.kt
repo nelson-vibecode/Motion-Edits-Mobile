@@ -435,6 +435,27 @@ object ProjectStore {
         for (e in list) arr.put(JSONObject().apply {
             put("id", e.id)
             put("on", e.enabled)
+            e.field?.let { f ->
+                put("fw", f.w)
+                put("fh", f.h)
+                put("field", f.toBase64())
+            }
+            e.rig?.let { r ->
+                put("rigT", r.template)
+                put("rigW", r.w)
+                put("rigH", r.h)
+                put("rig", r.labelsBase64())
+                put("rigJ", JSONArray().also { ja -> for (x in r.joints) ja.put(x.toDouble()) })
+            }
+            e.mask?.let { m ->
+                try {
+                    val bos = java.io.ByteArrayOutputStream()
+                    m.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bos)
+                    put("mask", android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP))
+                    put("maskSoft", e.maskSoft.toDouble())
+                } catch (_: Exception) {
+                }
+            }
             put("v", JSONArray().also { a -> e.values.forEach { a.put(it.toDouble()) } })
             put("k", JSONArray().also { ka ->
                 for (kl in e.keys) ka.put(JSONArray().also { a ->
@@ -456,6 +477,28 @@ object ProjectStore {
             val vals = def.preset("default")
             o.optJSONArray("v")?.let { v -> for (j in vals.indices) if (j < v.length()) vals[j] = v.optDouble(j, vals[j].toDouble()).toFloat() }
             val e = LayerEffect(def.id, o.optBoolean("on", true), vals)
+            o.optString("field", "").takeIf { it.isNotEmpty() }?.let { fs ->
+                e.field = DispField.fromBase64(o.optInt("fw", 0), o.optInt("fh", 0), fs)
+            }
+            o.optString("rig", "").takeIf { it.isNotEmpty() }?.let { rs ->
+                val ja = o.optJSONArray("rigJ")
+                if (ja != null) {
+                    val jf = FloatArray(ja.length()) { q -> ja.optDouble(q, 0.5).toFloat() }
+                    e.rig = RigData.fromBase64(o.optInt("rigT", 0), o.optInt("rigW", 0), o.optInt("rigH", 0), rs, jf)
+                }
+            }
+            o.optString("mask", "").takeIf { it.isNotEmpty() }?.let { m ->
+                try {
+                    val raw = android.util.Base64.decode(m, android.util.Base64.NO_WRAP)
+                    val bmp = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)
+                    if (bmp != null) {
+                        e.mask = if (bmp.config == android.graphics.Bitmap.Config.ARGB_8888) bmp
+                        else bmp.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                        e.maskSoft = o.optDouble("maskSoft", 0.25).toFloat()
+                    }
+                } catch (_: Exception) {
+                }
+            }
             o.optJSONArray("k")?.let { ka ->
                 for (j in e.keys.indices) {
                     val kl = ka.optJSONArray(j) ?: continue

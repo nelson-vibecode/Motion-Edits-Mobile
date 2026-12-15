@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission 
         android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />                
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -15,6 +17,15 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -26,6 +37,22 @@
         <activity
             android:name=".EditorActivity"
             android:exported="false" />
+        <activity
+            android:name=".InfoActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.Projects" />
+        <activity
+            android:name=".LiquifyEditorActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.Projects" />
+        <activity
+            android:name=".RigEditorActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.Projects" />
+        <activity
+            android:name=".MaskEditorActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.Projects" />
         <activity
             android:name=".SettingsActivity"
             android:exported="false"

@@ -4,6 +4,10 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
+// Na nuvem (GitHub Actions) o número do build vira o versionCode; no celular continua 1.
+def buildNumber = (System.getenv("BUILD_NUMBER") ?: "1").toInteger()
+def hasReleaseKey = System.getenv("KEYSTORE_FILE") != null
+
 android {
     namespace 'com.edition.mynative.movemotion'
     compileSdk 36
@@ -13,8 +17,27 @@ android {
         applicationId 'com.edition.mynative.movemotion'
         minSdk 21
         targetSdk 34
-        versionCode 1
+        versionCode buildNumber
         versionName '1.0'
+    }
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile file(System.getenv("KEYSTORE_FILE"))
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Sem chave própria (compilando no celular) assina com a de debug, senão o APK sai "unsigned"
+            // e o Android recusa instalar. Na nuvem usa a chave guardada nos Secrets do GitHub.
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
+        }
     }
 
     buildFeatures {

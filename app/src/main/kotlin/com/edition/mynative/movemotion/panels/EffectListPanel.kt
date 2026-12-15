@@ -1,6 +1,7 @@
 package com.edition.mynative.movemotion
 
 import android.app.Activity
+import android.graphics.Color
 import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
@@ -32,7 +33,13 @@ class EffectListPanel(
     /** Abre a tela de escolha de efeitos. */
     private val onAdd: () -> Unit,
     /** Abre o editor de curvas (o mesmo das ferramentas) para os keyframes de uma propriedade. */
-    private val onOpenCurve: (ShapeLayer, LayerEffect, Int, String) -> Unit = { _, _, _, _ -> }
+    private val onOpenCurve: (ShapeLayer, LayerEffect, Int, String) -> Unit = { _, _, _, _ -> },
+    /** Abre o editor da área desenhada de um efeito de distorção. */
+    private val onEditArea: (ShapeLayer, LayerEffect) -> Unit = { _, _ -> },
+    /** Abre o editor do Rig direto na pose (arrastar o boneco e gravar keyframes). */
+    private val onPoseRig: (ShapeLayer, LayerEffect) -> Unit = { _, _ -> },
+    /** A edição do boneco no preview mudou (ligou/desligou, trocou de efeito): o preview refaz as alças. */
+    private val onRigUi: () -> Unit = {}
 ) {
     var isOpen = false
         private set
@@ -68,6 +75,136 @@ class EffectListPanel(
         isOpen = false
         b.root.visibility = View.GONE
         onOpenChanged()
+        onRigUi()
+    }
+
+    /** Abre (expande) todos os efeitos da camada. */
+    fun expandAll(l: ShapeLayer) {
+        expanded.addAll(l.effects)
+        render()
+    }
+
+    /** Efeito de Rig a editar no preview agora (painel aberto, "Editar na tela" ligado, boneco montado), senão null. */
+    fun rigTarget(): LayerEffect? {
+        val l = layer ?: return null
+        if (!isOpen || !RigEdit.on) return null
+        return l.effects.firstOrNull { it.enabled && EffectRegistry.isRig(it.id) && it.rig?.hasParts() == true }
+    }
+
+    private var rigPartBtn: TextView? = null
+
+    /** Parte escolhida mudou (tocou no preview): atualiza o nome no botão. */
+    fun syncRigPart() {
+        val e = rigTarget() ?: return
+        rigPartBtn?.text = rigPartText(e)
+    }
+
+    private fun rigPartText(e: LayerEffect): String {
+        val parts = RigTemplates.parts(e.rig?.template ?: 0)
+        return "Parte: " + parts.getOrNull(RigEdit.sel)?.name + " ▾"
+    }
+
+    private fun dp(v: Float) = (v * activity.resources.displayMetrics.density).toInt()
+
+    private fun chip(text: String, on: Boolean = false, click: (TextView) -> Unit): TextView {
+        val t = TextView(activity)
+        t.text = text
+        t.setTextColor(Color.WHITE)
+        t.textSize = 13f
+        t.gravity = android.view.Gravity.CENTER
+        t.setPadding(dp(8f), dp(10f), dp(8f), dp(10f))
+        val bg = android.graphics.drawable.GradientDrawable()
+        bg.cornerRadius = dp(10f).toFloat()
+        bg.setColor(if (on) Color.parseColor("#B02FD0") else Color.parseColor("#2A1F3D"))
+        t.background = bg
+        t.setOnClickListener { click(t) }
+        return t
+    }
+
+    private fun chipRow(vararg cs: TextView): android.widget.LinearLayout {
+        val r = android.widget.LinearLayout(activity)
+        r.orientation = android.widget.LinearLayout.HORIZONTAL
+        val lp = android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp.setMargins(dp(8f), dp(4f), dp(8f), dp(4f))
+        r.layoutParams = lp
+        for (c in cs) {
+            val cl = android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            cl.setMargins(dp(3f), 0, dp(3f), 0)
+            c.layoutParams = cl
+            r.addView(c)
+        }
+        return r
+    }
+
+    private fun setChipOn(t: TextView, on: Boolean) {
+        (t.background as? android.graphics.drawable.GradientDrawable)?.setColor(if (on) Color.parseColor("#B02FD0") else Color.parseColor("#2A1F3D"))
+    }
+
+    /** Barra do boneco no topo do efeito: editar na tela, animar, escolher parte, zerar, gravar pose. */
+    private fun rigBar(l: ShapeLayer, e: LayerEffect): View {
+        val box = android.widget.LinearLayout(activity)
+        box.orientation = android.widget.LinearLayout.VERTICAL
+        if (e.rig?.hasParts() != true) {
+            val hint = TextView(activity)
+            hint.text = "Primeiro monte o boneco: posicione as juntas e recorte as partes."
+            hint.setTextColor(Color.parseColor("#C9C0DA"))
+            hint.textSize = 13f
+            hint.setPadding(dp(14f), dp(8f), dp(14f), dp(4f))
+            box.addView(hint)
+            box.addView(chipRow(chip("Montar o boneco…", true) { onEditArea(l, e) }))
+            return box
+        }
+        val parts = RigTemplates.parts(e.rig!!.template)
+        val tgl = chip(if (RigEdit.on) "Editar na tela: LIGADO" else "Editar na tela: DESLIGADO", RigEdit.on) { t ->
+            RigEdit.on = !RigEdit.on
+            t.text = if (RigEdit.on) "Editar na tela: LIGADO" else "Editar na tela: DESLIGADO"
+            setChipOn(t, RigEdit.on)
+            onRigUi()
+        }
+        val anim = chip(if (RigEdit.animate) "Animar ◆: LIGADO" else "Animar ◆: DESLIGADO", RigEdit.animate) { t ->
+            RigEdit.animate = !RigEdit.animate
+            t.text = if (RigEdit.animate) "Animar ◆: LIGADO" else "Animar ◆: DESLIGADO"
+            setChipOn(t, RigEdit.animate)
+            if (RigEdit.animate) Toast.makeText(activity, "Leve o tempo para a frente e mexa o boneco: cada mudança vira keyframe", Toast.LENGTH_LONG).show()
+        }
+        box.addView(chipRow(tgl, anim))
+        if (RigEdit.sel !in parts.indices) RigEdit.sel = 1
+        val pick = chip(rigPartText(e)) { v ->
+            val pm = PopupMenu(activity, v)
+            for (k in parts.indices) pm.menu.add(0, k, k, parts[k].name)
+            pm.setOnMenuItemClickListener {
+                RigEdit.sel = it.itemId
+                syncRigPart()
+                onRigUi()
+                true
+            }
+            pm.show()
+        }
+        rigPartBtn = pick
+        box.addView(chipRow(pick))
+        val rel = { currentTime() - l.start }
+        val zp = chip("Zerar parte") {
+            for (i in RigEdit.paramsOf(RigEdit.sel)) RigEdit.write(e, i, RigEdit.restValue(e.rig!!.template, i), rel())
+            onChange(); onCommit()
+        }
+        val za = chip("Zerar tudo") {
+            for (i in e.values.indices) RigEdit.write(e, i, RigEdit.restValue(e.rig!!.template, i), rel())
+            onChange(); onCommit()
+        }
+        val ka = chip("◆ Pose toda") {
+            RigEdit.keyAll(e, rel())
+            onChange(); onCommit()
+            Toast.makeText(activity, "Pose gravada neste instante", Toast.LENGTH_SHORT).show()
+        }
+        box.addView(chipRow(zp, za, ka))
+        box.addView(chipRow(chip("Editar juntas e partes…") { onEditArea(l, e) }))
+        val tip = TextView(activity)
+        tip.text = "No preview: círculo na ponta = girar · quadrado na junta = mover · losango = tamanho. Toque numa parte para escolher."
+        tip.setTextColor(Color.parseColor("#9D93B3"))
+        tip.textSize = 12f
+        tip.setPadding(dp(14f), dp(4f), dp(14f), dp(8f))
+        box.addView(tip)
+        return box
     }
 
     /** A seleção mudou (ou o desfazer recriou as camadas) com o painel aberto. */
@@ -94,11 +231,11 @@ class EffectListPanel(
         updateRail()
     }
 
-    fun add(l: ShapeLayer, effectId: String, presetId: String) {
+    fun add(l: ShapeLayer, effectId: String, presetId: String): LayerEffect? {
         val e = EffectRegistry.create(effectId, presetId)
         if (e == null) {
             Toast.makeText(activity, "Este efeito ainda não está pronto", Toast.LENGTH_SHORT).show()
-            return
+            return null
         }
         l.effects.add(e)
         expanded.add(e)
@@ -108,7 +245,11 @@ class EffectListPanel(
         render()
         onChange()
         onCommit()
+        return e
     }
+
+    /** Redesenha a lista (depois de mudar algo de fora, como a área do efeito). */
+    fun refresh() = render()
 
     private fun keyState(e: LayerEffect, i: Int, rel: Float): Int = when {
         e.keyAt(i, rel) != null -> 2
@@ -157,9 +298,11 @@ class EffectListPanel(
                 onCommit()
             }
             row.findViewById<View>(R.id.fxRowMore).setOnClickListener { v -> effectMenu(v, e, def) }
+            if (EffectRegistry.isRig(e.id)) body.addView(rigBar(l, e))
             var skip = -1
             for (i in def.params.indices) {
                 if (i == skip) continue
+                if (def.params[i].hidden) continue
                 val cond = def.params[i].showIf
                 if (cond != null && e.values[cond.first].toInt() != cond.second) continue
                 if (def.params[i].toggle) {
@@ -227,6 +370,7 @@ class EffectListPanel(
             b.fxList.addView(row)
         }
         updateRail()
+        onRigUi()
     }
 
     private fun select(e: LayerEffect, i: Int) {
@@ -384,6 +528,19 @@ class EffectListPanel(
         pm.menu.add(0, 4, 3, "Copiar efeito")
         pm.menu.add(0, 5, 4, "Copiar curva do trecho")
         pm.menu.add(0, 6, 5, "Colar curva nos trechos")
+        if (EffectRegistry.isLiquify(e.id)) {
+            pm.menu.add(0, 7, 6, if (e.field == null) "Deformar com o dedo…" else "Editar a deformação…")
+            if (e.field != null) pm.menu.add(0, 9, 7, "Apagar a deformação")
+        }
+        if (EffectRegistry.isRig(e.id)) {
+            pm.menu.add(0, 10, 6, "Editar na tela: ligar/desligar")
+            pm.menu.add(0, 7, 7, if (e.rig == null) "Montar o boneco (juntas e partes)…" else "Editar juntas e partes…")
+            if (e.rig != null) pm.menu.add(0, 11, 8, "Apagar o recorte do boneco")
+        }
+        if (EffectRegistry.hasArea(e.id)) {
+            pm.menu.add(0, 7, 6, if (EffectRegistry.isFxArea(e.id)) (if (e.mask == null) "Desenhar o formato da aura…" else "Editar o formato da aura…") else if (e.mask == null) "Desenhar onde o efeito age…" else "Editar a área do efeito…")
+            if (e.mask != null) pm.menu.add(0, 8, 7, "Remover a área (efeito na camada toda)")
+        }
         pm.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> {
@@ -395,6 +552,21 @@ class EffectListPanel(
                     l.effects.add(l.effects.indexOf(e) + 1, c)
                     expanded.add(c)
                 }
+                7 -> {
+                    onEditArea(l, e)
+                    return@setOnMenuItemClickListener true
+                }
+                8 -> e.mask = null
+                10 -> {
+                    if (e.rig == null) onEditArea(l, e) else {
+                        RigEdit.on = !RigEdit.on
+                        Toast.makeText(activity, if (RigEdit.on) "Editar na tela: ligado" else "Editar na tela: desligado", Toast.LENGTH_SHORT).show()
+                        render()
+                    }
+                    return@setOnMenuItemClickListener true
+                }
+                11 -> e.rig = null
+                9 -> e.field = null
                 4 -> {
                     EffectClipboard.copyEffect(e)
                     Toast.makeText(activity, "Efeito copiado", Toast.LENGTH_SHORT).show()
@@ -449,6 +621,15 @@ object EffectCatalogTitles {
         "inner_pinch_bulge" -> "Pitada/Dilatação interna"
         "pixelate" -> "Pixelate"
         "swirl" -> "Redemoinho"
+        "stretch_point" -> "Esticar ponto"
+        "liquify" -> "Dissolver"
+        "rig_human" -> "Rig humano (R15)"
+        "rig_stick" -> "Rig stickman"
+        "black_flash" -> "Black Flash (Kokusen)"
+        "impact_hit" -> "Impacto (Hit)"
+        "smoke" -> "Fumaça"
+        "cursed_aura" -> "Aura amaldiçoada"
+        "slash" -> "Cortes (Desmantelar)"
         "squeeze" -> "Apertar"
         "tiles" -> "Azulejos"
         "kaleidoscope" -> "Caleidoscópio"
