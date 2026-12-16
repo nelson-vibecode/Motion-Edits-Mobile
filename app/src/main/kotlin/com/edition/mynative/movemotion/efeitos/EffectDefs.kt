@@ -102,7 +102,7 @@ object EffectRegistry {
 
     private val slotTmp = ThreadLocal.withInitial { FloatArray(12) }
     private val tmp = ThreadLocal.withInitial { FloatArray(2) }
-    private val vals = ThreadLocal.withInitial { FloatArray(32) }
+    private val vals = ThreadLocal.withInitial { FloatArray(96) }
 
     /** Soma dos deslocamentos (frações da largura e da altura) de todos os efeitos de [effects] no instante [time]. */
     fun offset(effects: List<LayerEffect>, time: Float, start: Float, out: FloatArray) {
@@ -299,7 +299,7 @@ object EffectRegistry {
     /** Efeitos que podem ter uma área desenhada (os de distorção). */
     fun hasArea(id: String): Boolean = all[id]?.let { d ->
         // distorção = o efeito preenche o slot do shader
-        val dv = FloatArray(32) { i -> d.params.getOrNull(i)?.def ?: 0f }
+        val dv = FloatArray(96) { i -> d.params.getOrNull(i)?.def ?: 0f }
         d.warp(dv, 0f, FloatArray(12)) || d.point(dv, 0f, FloatArray(8)) || d.fxArea
     } ?: false
 

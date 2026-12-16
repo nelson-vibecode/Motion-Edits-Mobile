@@ -17,7 +17,7 @@ import java.net.URL
  */
 object Updater {
     /** Repositório do GitHub (dono/nome) onde o GitHub Actions publica os APKs. Precisa ser público. */
-    const val REPO = "nelson-vibecode/MoveMotion"
+    const val REPO = "nelson-vibecode/Motion-Edits-Mobile"
 
     class Info(val build: Int, val name: String, val apkUrl: String, val notes: String)
 
