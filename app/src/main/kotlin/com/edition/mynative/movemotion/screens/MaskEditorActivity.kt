@@ -840,7 +840,10 @@ class MaskCanvasView(context: Context, private val bg: Bitmap, val mask: Bitmap)
         } else {
             // paredes engrossadas em GAP px: fecha frestas pequenas entre os traços
             val gap = 3
-            var wall = BooleanArray(n) { (px[it] ushr 24) > 8 }
+            // fora do objeto (transparente) também é parede: o balde enche só dentro da figura, não a tela toda
+            if ((img[my * mw + mx] ushr 24) < 10) { undoStack.removeLastOrNull()?.recycle(); return }
+            // o contorno do desenho (linhas fortes da imagem) também segura o balde
+            var wall = BooleanArray(n) { (px[it] ushr 24) > 8 || (img[it] ushr 24) < 10 || edge[it] > 0.4f }
             for (pass in 0 until gap) {
                 val nw = wall.copyOf()
                 for (i in 0 until n) {
@@ -880,6 +883,15 @@ class MaskCanvasView(context: Context, private val bg: Bitmap, val mask: Bitmap)
                 if (y > 0 && !wall[i - mw] && !region[i - mw]) { region[i - mw] = true; q.add(i - mw) }
                 if (y < mh - 1 && !wall[i + mw] && !region[i + mw]) { region[i + mw] = true; q.add(i + mw) }
             }
+            // região aberta (vazou pela figura toda): não preenche tudo, pede para fechar o contorno
+            var cntR = 0
+            var cntV = 0
+            for (i in 0 until n) { if ((img[i] ushr 24) >= 10) cntV++; if (region[i]) cntR++ }
+            if (cntV > 0 && cntR > cntV * 0.8f) {
+                undoStack.removeLastOrNull()?.recycle()
+                android.widget.Toast.makeText(context, "Região aberta: feche o contorno com um traço e use o balde dentro", android.widget.Toast.LENGTH_LONG).show()
+                return
+            }
             // devolve a espessura que as paredes ganharam (o miolo chega até o traço)
             var grown = region
             for (pass in 0 until gap + 1) {
@@ -896,7 +908,7 @@ class MaskCanvasView(context: Context, private val bg: Bitmap, val mask: Bitmap)
                 }
                 grown = ng
             }
-            for (i in 0 until n) if (grown[i]) px[i] = 0xFFFFFFFF.toInt()
+            for (i in 0 until n) if (grown[i] && (img[i] ushr 24) >= 10) px[i] = 0xFFFFFFFF.toInt()
         }
         mask.setPixels(px, 0, mw, 0, 0, mw, mh)
         invalidate()

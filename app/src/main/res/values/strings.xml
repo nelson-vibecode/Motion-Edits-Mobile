@@ -93,6 +93,12 @@
     <string name="tool_split_left">Dividir e manter à direita</string>
     <string name="tool_split">Dividir</string>
     <string name="tool_split_right">Dividir e manter à esquerda</string>
+    <string name="tool_stretch_left">Esticar o começo até a agulha</string>
+    <string name="tool_move_left">Mover o clipe até a agulha</string>
+    <string name="tool_move_right">Mover o clipe até a agulha</string>
+    <string name="tool_stretch_right">Esticar o fim até a agulha</string>
+    <string name="stretch_left_out">Coloque a agulha antes do começo do clipe</string>
+    <string name="stretch_right_out">Coloque a agulha depois do fim do clipe</string>
     <string name="tool_mute">Volume</string>
     <string name="volume_title">Volume do clipe</string>
     <string name="volume_mute">Silenciar</string>

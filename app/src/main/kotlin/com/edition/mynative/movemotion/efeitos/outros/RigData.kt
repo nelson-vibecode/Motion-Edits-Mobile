@@ -19,7 +19,46 @@ import kotlin.math.sin
  */
 class RigData(val template: Int, val w: Int, val h: Int, val labels: ByteArray, val joints: FloatArray) {
 
-    fun copy() = RigData(template, w, h, labels.copyOf(), joints.copyOf())
+    /** Pivot Tail por parte: 5 números por parte [ligado(0/1), início x, início y, fim x, fim y] (uv). Ligado: o "girar" da parte vira o ângulo da curva. */
+    var bend: FloatArray = FloatArray(0)
+
+    fun bendOn(k: Int) = k >= 1 && k * 5 < bend.size && bend[k * 5] > 0.5f
+
+    /** "Grudar" (0..1): quanto a emenda das juntas estica como slime em vez de abrir um vão. */
+    var soft: Float = 0.35f
+
+    private var boxCache: FloatArray? = null
+
+    /** Caixa (uv) de cada parte: minX, minY, maxX, maxY; vazia = minX > maxX. Calculada uma vez (as partes só mudam no editor, que cria outro RigData). */
+    fun partBoxes(): FloatArray {
+        boxCache?.let { return it }
+        val n = RigTemplates.parts(template).size
+        val b = FloatArray(n * 4)
+        for (k in 0 until n) { b[k * 4] = 2f; b[k * 4 + 1] = 2f; b[k * 4 + 2] = -1f; b[k * 4 + 3] = -1f }
+        for (y in 0 until h) {
+            val row = y * w
+            val fy = (y + 0.5f) / h
+            for (x in 0 until w) {
+                val id = labels[row + x].toInt() and 255
+                if (id < 1 || id > n) continue
+                val k = id - 1
+                val fx = (x + 0.5f) / w
+                if (fx < b[k * 4]) b[k * 4] = fx
+                if (fy < b[k * 4 + 1]) b[k * 4 + 1] = fy
+                if (fx > b[k * 4 + 2]) b[k * 4 + 2] = fx
+                if (fy > b[k * 4 + 3]) b[k * 4 + 3] = fy
+            }
+        }
+        boxCache = b
+        return b
+    }
+
+    fun ensureBend() {
+        val n = RigTemplates.parts(template).size * 5
+        if (bend.size < n) bend = bend.copyOf(n)
+    }
+
+    fun copy() = RigData(template, w, h, labels.copyOf(), joints.copyOf()).also { it.bend = bend.copyOf(); it.soft = soft }
 
     fun hasParts(): Boolean {
         for (b in labels) if (b.toInt() != 0) return true
@@ -246,7 +285,7 @@ object RigMath {
         for (k in 1 until parts.size) {
             val pi = RigTemplates.partParam(k, 0)
             val ok = pi + 3 < pv.size
-            val ang = if (ok) pv[pi] else 0f
+            val ang = if (ok && !rig.bendOn(k)) pv[pi] else 0f
             val ddx = if (ok) pv[pi + 1] / 100f else 0f
             val ddy = if (ok) pv[pi + 2] / 100f else 0f
             val ps = if (ok) (pv[pi + 3] / 100f).coerceIn(0.01f, 20f) else 1f
@@ -337,7 +376,9 @@ object RigMath {
             val dst = src.copyOf()
             for (y in 0 until h) for (x in 0 until w) {
                 val i = y * w + x
-                if (src[i].toInt() != 0 || (alpha[i].toInt() and 255) < 3) continue
+                val al = alpha[i].toInt() and 255
+                // só borda macia (semi-transparente): pontos opacos sem parte nunca são engolidos, a área pintada não cresce
+                if (src[i].toInt() != 0 || al < 3 || al > 235) continue
                 var l = 0
                 if (x > 0 && src[i - 1].toInt() != 0) l = src[i - 1].toInt()
                 else if (x < w - 1 && src[i + 1].toInt() != 0) l = src[i + 1].toInt()

@@ -139,6 +139,32 @@ class SettingsActivity : AppCompatActivity() {
             textSize = 12f
         })
 
+        body.addView(TextView(this).apply {
+            text = "Registro de erros"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(24), 0, 0)
+        })
+        body.addView(TextView(this).apply {
+            text = "Se o app travar, o erro fica guardado e abre numa janela para você ler e copiar. " +
+                "Aqui você vê os registros ou exporta tudo para mandar."
+            setTextColor(Color.parseColor("#80FFFFFF"))
+            textSize = 12f
+            setPadding(0, dp(4), 0, dp(8))
+        })
+        body.addView(android.widget.Button(this).apply {
+            text = "Ver logs"
+            setOnClickListener { startActivity(android.content.Intent(this@SettingsActivity, com.edition.mynative.movemotion.debuglog.CrashLogActivity::class.java)) }
+        })
+        body.addView(android.widget.Button(this).apply {
+            text = "Exportar logs"
+            setOnClickListener {
+                val i = com.edition.mynative.movemotion.debuglog.DebugLog.exportIntent(this@SettingsActivity)
+                if (i != null) startActivity(i) else android.widget.Toast.makeText(this@SettingsActivity, "Nenhum travamento registrado", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        })
+
         val scroll = ScrollView(this).apply { addView(body) }
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)

@@ -39,6 +39,20 @@
                 android:contentDescription="@string/tool_split_right"
                 android:src="@drawable/ic_tool_split_right" />
             <ImageButton
+                android:id="@+id/btnToolStretchA"
+                style="@style/ToolTileIcon"
+                android:layout_weight="1.5"
+                android:visibility="gone"
+                android:contentDescription="@string/tool_stretch_right"
+                android:src="@drawable/ic_tool_stretch_right" />
+            <ImageButton
+                android:id="@+id/btnToolStretchB"
+                style="@style/ToolTileIcon"
+                android:layout_weight="1.5"
+                android:visibility="gone"
+                android:contentDescription="@string/tool_move_right"
+                android:src="@drawable/ic_tool_move_right" />
+            <ImageButton
                 android:id="@+id/btnToolMute"
                 style="@style/ToolTileIcon"
                 android:contentDescription="@string/tool_mute"

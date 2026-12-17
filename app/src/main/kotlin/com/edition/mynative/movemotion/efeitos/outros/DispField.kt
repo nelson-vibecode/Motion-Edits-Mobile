@@ -45,6 +45,80 @@ class DispField(val w: Int, val h: Int, val data: ByteArray) {
     }
 
     companion object {
+        private var cacheFields: List<DispField>? = null
+        private var cacheAmounts: FloatArray? = null
+        private var cacheResult: DispField? = null
+
+        /** Igual a [compose], mas guarda o último resultado: com as mesmas deformações e quantidades devolve o mesmo objeto. */
+        @Synchronized
+        fun composeCached(fields: List<DispField>, amounts: FloatArray): DispField {
+            val cf = cacheFields
+            val ca = cacheAmounts
+            val cr = cacheResult
+            if (cr != null && cf != null && ca != null && cf.size == fields.size && ca.contentEquals(amounts) &&
+                cf.indices.all { cf[it] === fields[it] }
+            ) return cr
+            val r = compose(fields, amounts)
+            cacheFields = ArrayList(fields)
+            cacheAmounts = amounts.copyOf()
+            cacheResult = r
+            return r
+        }
+
+        /**
+         * Junta várias deformações em uma só, aplicadas em sequência (a 1ª primeiro): o deslocamento final em cada ponto é
+         * a1*d1(u) + a2*d2(u + a1*d1(u)) + ... A grade final tem o tamanho da primeira; as outras são lidas com mistura.
+         */
+        fun compose(fields: List<DispField>, amounts: FloatArray): DispField {
+            val w = fields[0].w
+            val h = fields[0].h
+            val dx = Array(fields.size) { FloatArray(fields[it].w * fields[it].h) }
+            val dy = Array(fields.size) { FloatArray(fields[it].w * fields[it].h) }
+            for (k in fields.indices) {
+                val f = fields[k]
+                for (i in 0 until f.w * f.h) {
+                    val a = (f.data[i * 4].toInt() and 255) * 256 + (f.data[i * 4 + 1].toInt() and 255)
+                    val b = (f.data[i * 4 + 2].toInt() and 255) * 256 + (f.data[i * 4 + 3].toInt() and 255)
+                    dx[k][i] = (a / 65535f) - 0.5f // fração do objeto
+                    dy[k][i] = (b / 65535f) - 0.5f
+                }
+            }
+            val ox = FloatArray(w * h)
+            val oy = FloatArray(w * h)
+            for (y in 0 until h) for (x in 0 until w) {
+                var u = (x + 0.5f) / w
+                var v = (y + 0.5f) / h
+                var tx = 0f
+                var ty = 0f
+                for (k in fields.indices) {
+                    val f = fields[k]
+                    val gx = (u * f.w - 0.5f).coerceIn(0f, f.w - 1f)
+                    val gy = (v * f.h - 0.5f).coerceIn(0f, f.h - 1f)
+                    val x0 = gx.toInt().coerceAtMost(maxOf(f.w - 2, 0))
+                    val y0 = gy.toInt().coerceAtMost(maxOf(f.h - 2, 0))
+                    val x1 = minOf(x0 + 1, f.w - 1)
+                    val y1 = minOf(y0 + 1, f.h - 1)
+                    val fx = gx - x0
+                    val fy = gy - y0
+                    val i00 = y0 * f.w + x0
+                    val i10 = y0 * f.w + x1
+                    val i01 = y1 * f.w + x0
+                    val i11 = y1 * f.w + x1
+                    val sx = (dx[k][i00] * (1 - fx) + dx[k][i10] * fx) * (1 - fy) + (dx[k][i01] * (1 - fx) + dx[k][i11] * fx) * fy
+                    val sy = (dy[k][i00] * (1 - fx) + dy[k][i10] * fx) * (1 - fy) + (dy[k][i01] * (1 - fx) + dy[k][i11] * fx) * fy
+                    val mx = sx * amounts[k]
+                    val my = sy * amounts[k]
+                    tx += mx
+                    ty += my
+                    u = (u + mx).coerceIn(0f, 1f)
+                    v = (v + my).coerceIn(0f, 1f)
+                }
+                ox[y * w + x] = tx * w
+                oy[y * w + x] = ty * h
+            }
+            return fromFloats(w, h, ox, oy)
+        }
+
         /** Monta o campo a partir de deslocamentos em pixels da grade. */
         fun fromFloats(w: Int, h: Int, fx: FloatArray, fy: FloatArray): DispField {
             val out = ByteArray(w * h * 4)

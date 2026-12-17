@@ -110,7 +110,7 @@ class ProjectActivity : AppCompatActivity() {
         maskTarget = null
         val d = r.data
         if (r.resultCode == RESULT_OK && d != null && l.effects.contains(e)) {
-            d.getStringExtra("rig_path")?.let { p -> RigData.readFrom(java.io.File(p))?.let { e.rig = it } }
+            d.getStringExtra("rig_path")?.let { p -> RigData.readFrom(java.io.File(p))?.let { nr -> nr.bend = e.rig?.bend ?: nr.bend; e.rig?.let { old -> nr.soft = old.soft }; e.rig = nr } }
             d.getFloatArrayExtra("pose")?.let { applyRigPose(l, e, it) }
             commit()
         }
@@ -438,7 +438,7 @@ class ProjectActivity : AppCompatActivity() {
             onPoseRig = { l, e -> openMaskEditor(l, e, RigCanvasView.POSE) },
             onRigUi = { updateRigOverlay() }
         )
-        binding.composition.onRigSelect = { effectsPanel.syncRigPart() }
+        binding.composition.onRigSelect = { effectsPanel.syncRigPart(); effectsPanel.showPartCurve() }
         addPanel = AddPanel(
             activity = this,
             b = binding.addPanel,
@@ -460,6 +460,7 @@ class ProjectActivity : AppCompatActivity() {
         listOf(
             binding.toolsPanel.btnToolSpeed, binding.toolsPanel.btnToolSplitLeft,
             binding.toolsPanel.btnToolSplit, binding.toolsPanel.btnToolSplitRight,
+            binding.toolsPanel.btnToolStretchA, binding.toolsPanel.btnToolStretchB,
             binding.toolsPanel.btnToolMute
         ).forEach { v -> v.contentDescription?.let { androidx.appcompat.widget.TooltipCompat.setTooltipText(v, it) } }
         // o quadrado com + é o menu de camadas (duplicar, copiar, colar...); o + verde adiciona objetos
@@ -710,10 +711,11 @@ class ProjectActivity : AppCompatActivity() {
                 }
                 LayerKind.TEXT -> promptText(l)
                 LayerKind.GROUP -> enterGroupEdit(l)
-                // imagem/vídeo: "editar a forma" é escolher o molde que recorta a mídia (máscara de recorte)
-                LayerKind.IMAGE, LayerKind.VIDEO ->
-                    if (l.groupId == null) pickMaskShape(binding.toolsPanel.btnToolEditShape, l)
-                    else soon(R.string.mask_in_group)
+                // imagem/vídeo: editor de tamanho (X e Y, régua e keyframes), igual ao das formas
+                LayerKind.IMAGE, LayerKind.VIDEO -> {
+                    props.close()
+                    shapeEdit.open(l)
+                }
                 else -> soon(R.string.no_visual)
             }
         }
@@ -728,6 +730,9 @@ class ProjectActivity : AppCompatActivity() {
         tools.btnToolSplitLeft.setOnClickListener { trimLeft() }
         tools.btnToolSplit.setOnClickListener { splitAtPlayhead() }
         tools.btnToolSplitRight.setOnClickListener { trimRight() }
+        // fora do clipe a agulha troca os 3 botões de dividir por 2: o 1º é o mais perto do clipe
+        tools.btnToolStretchA.setOnClickListener { if (playheadSide() < 0) moveClipToPlayhead() else stretchRight() }
+        tools.btnToolStretchB.setOnClickListener { if (playheadSide() < 0) stretchLeft() else moveClipToPlayhead() }
 
         // Reprodução e navegação no tempo
         binding.btnPlayLoop.setOnClickListener { if (playing) pause() else play() }
@@ -1089,7 +1094,7 @@ class ProjectActivity : AppCompatActivity() {
         val minW = (24 * d).toInt()
         clipBars.forEach { (layer, bar) ->
             bar.layoutParams = bar.layoutParams.apply {
-                width = (layer.duration * pps).toInt().coerceAtLeast(minW)
+                width = (layer.duration * pps).toInt().coerceAtLeast(minW) + 2 * ClipBarView.insetPx(d)
             }
         }
         updateClipOffsets()
@@ -1116,7 +1121,9 @@ class ProjectActivity : AppCompatActivity() {
             l.duration = nd
         }
         val minW = (24 * resources.displayMetrics.density).toInt()
-        bar.layoutParams = bar.layoutParams.apply { width = (l.duration * pps).toInt().coerceAtLeast(minW) }
+        bar.layoutParams = bar.layoutParams.apply {
+            width = (l.duration * pps).toInt().coerceAtLeast(minW) + 2 * ClipBarView.insetPx(resources.displayMetrics.density)
+        }
         updateClipOffsets()
         pushFrame()
     }
@@ -2073,8 +2080,8 @@ class ProjectActivity : AppCompatActivity() {
             return
         }
         val pm = PopupMenu(this, anchor)
-        pm.menu.add(0, 1000, -1, R.string.more_mask_into).isEnabled = false
-        cands.forEachIndexed { i, c -> pm.menu.add(0, i, i, c.name) }
+        pm.menu.add(0, 1000, 0, R.string.more_mask_into).isEnabled = false
+        cands.forEachIndexed { i, c -> pm.menu.add(0, i, i + 1, c.name) }
         pm.setOnMenuItemClickListener { item ->
             val other = cands.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener true
             // o molde precisa ficar acima do objeto recortado
@@ -2451,6 +2458,119 @@ class ProjectActivity : AppCompatActivity() {
         afterTimelineEdit()
     }
 
+    /** -1 agulha antes do clipe selecionado, 1 depois do fim, 0 em cima do clipe (ou nada selecionado). */
+    private fun playheadSide(): Int {
+        val l = selected ?: return 0
+        return when {
+            time < l.start - 0.05f -> -1
+            time > l.start + l.duration + 0.05f -> 1
+            else -> 0
+        }
+    }
+
+    /** Agulha em cima do clipe: dividir/cortar. Fora dele: esticar ou mover o clipe até a agulha. */
+    private fun updateSplitTools() {
+        if (_binding == null) return
+        val t = binding.toolsPanel
+        val side = playheadSide()
+        val inside = side == 0
+        val v = if (inside) View.VISIBLE else View.GONE
+        t.btnToolSplitLeft.visibility = v
+        t.btnToolSplit.visibility = v
+        t.btnToolSplitRight.visibility = v
+        val o = if (inside) View.GONE else View.VISIBLE
+        t.btnToolStretchA.visibility = o
+        t.btnToolStretchB.visibility = o
+        if (inside) return
+        if (side < 0) {
+            // agulha à esquerda: 1º mover o clipe até ela, 2º esticar o começo
+            t.btnToolStretchA.setImageResource(R.drawable.ic_tool_move_left)
+            t.btnToolStretchA.contentDescription = getString(R.string.tool_move_left)
+            t.btnToolStretchB.setImageResource(R.drawable.ic_tool_stretch_left)
+            t.btnToolStretchB.contentDescription = getString(R.string.tool_stretch_left)
+        } else {
+            // agulha à direita: 1º esticar o fim, 2º mover o clipe até ela
+            t.btnToolStretchA.setImageResource(R.drawable.ic_tool_stretch_right)
+            t.btnToolStretchA.contentDescription = getString(R.string.tool_stretch_right)
+            t.btnToolStretchB.setImageResource(R.drawable.ic_tool_move_right)
+            t.btnToolStretchB.contentDescription = getString(R.string.tool_move_right)
+        }
+    }
+
+    /** Leva o clipe inteiro (com a duração dele) para que a ponta mais perto encoste na agulha. */
+    private fun moveClipToPlayhead() {
+        val l = selected ?: return
+        val side = playheadSide()
+        if (side == 0) return
+        var dt = if (side < 0) time - l.start else time - (l.start + l.duration)
+        if (l.kind == LayerKind.GROUP) {
+            val all = descendants(l)
+            dt = dt.coerceAtLeast(-(all.minOfOrNull { it.start } ?: 0f))
+            if (dt == 0f) return
+            all.forEach { it.start += dt }
+            updateGroupBounds()
+            binding.composition.layers = scopeLayers()
+        } else {
+            dt = dt.coerceAtLeast(-l.start)
+            if (dt == 0f) return
+            l.start += dt
+        }
+        afterTimelineEdit()
+    }
+
+    /** Estica o fim do clipe selecionado até a agulha (a agulha precisa estar depois do fim). */
+    private fun stretchRight() {
+        val l = selected ?: return
+        val end = l.start + l.duration
+        if (time <= end + 0.05f) {
+            soon(R.string.stretch_right_out)
+            return
+        }
+        if (l.kind == LayerKind.GROUP) {
+            // os membros que terminam junto com o grupo vão até a agulha
+            descendants(l).filter { it.kind != LayerKind.GROUP && it.start + it.duration >= end - 0.001f }
+                .forEach { it.duration = time - it.start }
+            updateGroupBounds()
+            binding.composition.layers = scopeLayers()
+        } else {
+            l.duration = time - l.start
+        }
+        afterTimelineEdit()
+    }
+
+    /** Estica o começo do clipe selecionado até a agulha (a agulha precisa estar antes do começo). */
+    private fun stretchLeft() {
+        val l = selected ?: return
+        if (time >= l.start - 0.05f) {
+            soon(R.string.stretch_left_out)
+            return
+        }
+        fun pull(m: ShapeLayer) {
+            var dt = time - m.start
+            val media = m.kind == LayerKind.VIDEO || m.kind == LayerKind.AUDIO
+            if (media) dt = dt.coerceAtLeast(-m.srcStart / m.speed)
+            if (dt >= 0f) return
+            if (media) m.srcStart += dt * m.speed
+            m.shiftKeyframes(dt)
+            m.start += dt
+            m.duration -= dt
+        }
+        if (l.kind == LayerKind.GROUP) {
+            val oldStart = l.start
+            val innerStarts = descendants(l).filter { it.kind == LayerKind.GROUP }.associate { it.id to it.start }
+            descendants(l).filter { it.kind != LayerKind.GROUP && it.start <= oldStart + 0.001f }.forEach { pull(it) }
+            updateGroupBounds()
+            l.shiftKeyframes(l.start - oldStart)
+            descendants(l).filter { it.kind == LayerKind.GROUP }.forEach { h ->
+                innerStarts[h.id]?.let { old -> h.shiftKeyframes(h.start - old) }
+            }
+            binding.composition.layers = scopeLayers()
+        } else {
+            pull(l)
+        }
+        afterTimelineEdit()
+    }
+
     /** Corta o clipe em dois na posição da agulha. */
     private fun splitAtPlayhead() {
         val l = splitTarget() ?: return
@@ -2548,6 +2668,7 @@ class ProjectActivity : AppCompatActivity() {
             binding.txtTimecode.text = formatTimecode(time)
         }
         updateClipOffsets()
+        updateSplitTools()
         pushFrame() // já invalida a moldura de seleção (composition)
         if (::transform.isInitialized && transform.isOpen) transform.refresh()
         if (::curve.isInitialized && curve.isOpen) curve.refresh()
@@ -2645,7 +2766,7 @@ class ProjectActivity : AppCompatActivity() {
         val cx = binding.ruler.width / 2f
         val pps = binding.ruler.pixelsPerSecond
         clipBars.forEach { (layer, bar) ->
-            bar.translationX = cx + (layer.start - time) * pps
+            bar.translationX = cx + (layer.start - time) * pps - ClipBarView.insetPx(resources.displayMetrics.density)
             (bar as? ClipBarView)?.setPlayhead(time - layer.start)
         }
     }
@@ -2677,7 +2798,7 @@ class ProjectActivity : AppCompatActivity() {
                 }
             )
             item.txtClipName.layoutParams = item.txtClipName.layoutParams.apply {
-                width = (layer.duration * pps).toInt().coerceAtLeast(minWidth)
+                width = (layer.duration * pps).toInt().coerceAtLeast(minWidth) + 2 * ClipBarView.insetPx(resources.displayMetrics.density)
             }
             item.viewClipColor.setBackgroundColor(
                 if (layer.kind == LayerKind.SHAPE || layer.kind == LayerKind.TEXT) layer.color else kindColor(layer.kind)
@@ -2860,6 +2981,7 @@ class ProjectActivity : AppCompatActivity() {
             hideTools()
         }
         updateGroupBar()
+        updateSplitTools()
     }
 
     private fun deleteSelected() {

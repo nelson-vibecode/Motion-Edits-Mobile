@@ -77,7 +77,7 @@ interface EffectDef {
 
 /** Lista de todos os efeitos. Cada categoria mora na própria subpasta de `efeitos/`. */
 object EffectRegistry {
-    private val all: Map<String, EffectDef> = listOf<EffectDef>(RandomOffsetEffect, ScaleAssistEffect, RasterTransformEffect, OscillateEffect, MotionBlurEffect,
+    private val all: Map<String, EffectDef> = listOf<EffectDef>(RimLightEffect, GaussianBlurEffect, RadialBlurEffect, RotationalBlurEffect, DirectionalBlurEffect, BrightContrastEffect, HueSaturationEffect, InvertColorsEffect, BlackWhiteEffect, TintEffect, BlinkEffect, PulseOpacityEffect, RandomOffsetEffect, ScaleAssistEffect, RasterTransformEffect, OscillateEffect, MotionBlurEffect,
         StretchPointEffect, LiquifyEffect, RigHumanEffect, RigStickEffect, BlackFlashEffect, ImpactEffect, SmokeEffect, CursedAuraEffect, SlashEffect, WaveWarpEffect, CircularRippleEffect, SwirlEffect, PinchBulgeEffect, InnerPinchBulgeEffect, SqueezeEffect, PixelateEffect, TurbulentDisplaceEffect, MirrorEffect, KaleidoscopeEffect, PolarCoordinatesEffect, TileRotateEffect, TileShiftEffect, TilesEffect, FractalWarpEffect
     ).associateBy { it.id }
 
@@ -176,19 +176,33 @@ object EffectRegistry {
             System.arraycopy(pt, 0, arr, np * 8, 8)
             np++
         }
-        // deformação pintada (Dissolver): só uma por camada, a primeira ligada que tenha campo
+        // deformação pintada (Dissolver): quantos quiser por camada; vários viram um campo só, na ordem da lista
         var field: DispField? = null
         var fieldAmount = 0f
         if (!maskEditing) {
+            var fl: ArrayList<DispField>? = null
+            var am: ArrayList<Float>? = null
             for (e in effects) {
                 if (!e.enabled) continue
                 val f = e.field ?: continue
                 val d = all[e.id] ?: continue
                 if (!d.isLiquify) continue
                 e.valuesAt(rel, v)
-                field = f
-                fieldAmount = v[0] / 100f
-                break
+                val l = fl ?: ArrayList<DispField>().also { fl = it }
+                val a = am ?: ArrayList<Float>().also { am = it }
+                l.add(f)
+                a.add(v[0] / 100f)
+            }
+            val l = fl
+            val a = am
+            if (l != null && a != null) {
+                if (l.size == 1) {
+                    field = l[0]
+                    fieldAmount = a[0]
+                } else {
+                    field = DispField.composeCached(l, a.toFloatArray())
+                    fieldAmount = 1f
+                }
             }
         }
         // efeitos desenhados por cima (JJK etc.): até 3 por camada

@@ -310,6 +310,132 @@ object EffectCatalog {
                 tags = listOf("Desfoque", "Movimento", "Automático"),
                 presets = emptyList(),
                 icon = EffectIconKind.MOTION_BLUR
+            ),
+            EffectItem(
+                id = "blur_gaussian",
+                title = "Desfoque gaussiano",
+                english = "Gaussian Blur",
+                hint = "Borra em todas as direções",
+                description = "Desfoque suave e uniforme. Anime o Desfoque com keyframes para focar e desfocar.",
+                tags = listOf("Desfoque", "Suavizar"),
+                presets = emptyList(),
+                icon = EffectIconKind.MOTION_BLUR
+            ),
+            EffectItem(
+                id = "blur_radial",
+                title = "Desfoque radial (zoom)",
+                english = "Radial Blur",
+                hint = "Borra do centro para fora",
+                description = "Efeito de zoom rápido: a imagem se estica a partir de um ponto. Bom para impacto e velocidade.",
+                tags = listOf("Desfoque", "Zoom", "Velocidade"),
+                presets = emptyList(),
+                icon = EffectIconKind.MOTION_BLUR
+            ),
+            EffectItem(
+                id = "blur_rotational",
+                title = "Desfoque rotacional",
+                english = "Rotational Blur",
+                hint = "Borra girando em volta do centro",
+                description = "A imagem borra como se estivesse girando em volta de um ponto.",
+                tags = listOf("Desfoque", "Giro"),
+                presets = emptyList(),
+                icon = EffectIconKind.MOTION_BLUR
+            ),
+            EffectItem(
+                id = "blur_directional",
+                title = "Desfoque direcional",
+                english = "Directional Blur",
+                hint = "Borra em linha reta",
+                description = "Borra em uma direção só, no ângulo escolhido. Parece um arrasto de câmera.",
+                tags = listOf("Desfoque", "Direção", "Velocidade"),
+                presets = emptyList(),
+                icon = EffectIconKind.MOTION_BLUR
+            )
+        ),
+        EffectCategory.DRAW_BORDER to listOf(
+            EffectItem(
+                id = "rim_light",
+                title = "Brilho de borda",
+                english = "Rim Light",
+                hint = "Luz do sol acendendo a borda",
+                description = "Uma luz, como o sol, acende só a borda do objeto virada para ela. Mude o Ângulo para trocar de onde vem a luz (ou anime para o sol passar). No modo Sombra a borda escurece.",
+                tags = listOf("Borda", "Luz", "Sol", "Sombra"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            )
+        ),
+        EffectCategory.COLOR_LIGHT to listOf(
+            EffectItem(
+                id = "color_bright_contrast",
+                title = "Brilho e contraste",
+                english = "Brightness & Contrast",
+                hint = "Clarear, escurecer, mais contraste",
+                description = "Ajusta o brilho e o contraste da camada.",
+                tags = listOf("Cor", "Luz"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "color_hue_saturation",
+                title = "Matiz e saturação",
+                english = "Hue & Saturation",
+                hint = "Trocar as cores, mais ou menos vivas",
+                description = "Gira as cores (matiz) e deixa mais ou menos vivas (saturação).",
+                tags = listOf("Cor"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "color_invert",
+                title = "Inverter cores",
+                english = "Invert",
+                hint = "Cores em negativo",
+                description = "Troca cada cor pela oposta, como um negativo de filme.",
+                tags = listOf("Cor", "Negativo"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "color_black_white",
+                title = "Preto e branco",
+                english = "Black & White",
+                hint = "Tira a cor",
+                description = "Deixa a camada em tons de cinza, com contraste opcional.",
+                tags = listOf("Cor", "Cinza"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "color_tint",
+                title = "Tom (tint)",
+                english = "Tint",
+                hint = "Pinta tudo de uma cor",
+                description = "Pinta a camada com uma cor só, mantendo luz e sombra. Bom para cenas azuladas, vermelhas ou sépia.",
+                tags = listOf("Cor", "Clima"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            )
+        ),
+        EffectCategory.OPACITY to listOf(
+            EffectItem(
+                id = "opacity_blink",
+                title = "Piscar",
+                english = "Blink",
+                hint = "Liga e desliga",
+                description = "A camada aparece e some várias vezes por segundo. Bom para letreiros e terror.",
+                tags = listOf("Opacidade", "Piscar"),
+                presets = emptyList(),
+                icon = EffectIconKind.OSCILLATE
+            ),
+            EffectItem(
+                id = "opacity_pulse",
+                title = "Pulsar opacidade",
+                english = "Pulse",
+                hint = "Sobe e desce suave",
+                description = "A opacidade sobe e desce suavemente, como uma respiração.",
+                tags = listOf("Opacidade", "Pulsar"),
+                presets = emptyList(),
+                icon = EffectIconKind.OSCILLATE
             )
         )
     )

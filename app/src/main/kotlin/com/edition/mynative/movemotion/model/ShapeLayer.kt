@@ -433,6 +433,8 @@ class ShapeLayer(
             list.clear()
             list.addAll(scaled)
         }
+        // keyframes dos efeitos (inclusive o Rig) também acompanham a velocidade
+        for (e in effects) for (ks in e.keys) for (k in ks) k.t *= ratio
         speed = s
         duration = newDur
     }
@@ -444,6 +446,7 @@ class ShapeLayer(
             list.clear()
             list.addAll(moved)
         }
+        for (e in effects) for (ks in e.keys) for (k in ks) k.t -= delta
     }
 
     /** Cópia independente (usada ao dividir ou duplicar o clipe). */

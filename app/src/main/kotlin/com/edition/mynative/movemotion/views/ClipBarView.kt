@@ -2,6 +2,8 @@ package com.edition.mynative.movemotion
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.Paint
 import android.graphics.Path
 import android.util.AttributeSet
@@ -75,6 +77,22 @@ class ClipBarView @JvmOverloads constructor(
     private var downX = 0f
 
     private val density = resources.displayMetrics.density
+
+    /** Margem de cada lado, onde ficam as alças brancas (fora do clipe, para ver onde ele termina). */
+    val inset: Int get() = insetPx(resources.displayMetrics.density)
+
+    init {
+        // o texto fica dentro do clipe, longe das alças
+        setPadding(paddingLeft + inset, paddingTop, paddingRight + inset, paddingBottom)
+    }
+
+    /** O fundo roxo só cobre o clipe; as margens ficam livres para as alças. */
+    override fun setBackground(background: Drawable?) {
+        val d = insetPx(resources.displayMetrics.density)
+        super.setBackground(
+            if (background == null || background is InsetDrawable) background else InsetDrawable(background, d, 0, d, 0)
+        )
+    }
     private val half = 7f * density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -109,8 +127,10 @@ class ClipBarView @JvmOverloads constructor(
         invalidate()
     }
 
-    private fun keyX(t: Float): Float =
-        (t / clipDuration * width).coerceIn(half, (width - half).coerceAtLeast(half))
+    private fun keyX(t: Float): Float {
+        val cw = (width - 2 * inset).coerceAtLeast(1)
+        return (inset + t / clipDuration * cw).coerceIn(inset + half, (width - inset - half).coerceAtLeast(inset + half))
+    }
 
     private fun drawDiamond(canvas: Canvas, t: Float, cy: Float, size: Float, strong: Boolean) {
         val cx = keyX(t)
@@ -134,19 +154,21 @@ class ClipBarView @JvmOverloads constructor(
         if (showHandles) drawHandles(canvas)
     }
 
-    private fun handleWidth() = minOf(20f * density, width / 3f)
+    /** Largura da alça: cabe na margem, com um respiro entre ela e o clipe. */
+    private fun handleWidth() = inset - 3f * density
 
-    /** Setas brancas nas duas pontas: "<" à esquerda e ">" à direita. */
+    /** Setas brancas FORA do clipe, uma de cada lado: "<" à esquerda e ">" à direita. */
     private fun drawHandles(canvas: Canvas) {
         val hw = handleWidth()
-        val r = 6f * density
+        val r = 10f * density
         val h = height.toFloat()
+        val grow = 1f
         for (left in booleanArrayOf(true, false)) {
             if (left) handleRect.set(0f, 0f, hw, h) else handleRect.set(width - hw, 0f, width.toFloat(), h)
             canvas.drawRoundRect(handleRect, r, r, handlePaint)
             val cx = handleRect.centerX()
             val cy = h / 2f
-            val a = 4f * density
+            val a = 4.4f * density * grow
             val dir = if (left) -1f else 1f
             canvas.drawLine(cx - dir * a * 0.6f, cy - a * 1.3f, cx + dir * a * 0.6f, cy, chevron)
             canvas.drawLine(cx + dir * a * 0.6f, cy, cx - dir * a * 0.6f, cy + a * 1.3f, chevron)
@@ -201,11 +223,13 @@ class ClipBarView @JvmOverloads constructor(
                 lastRawX = e.rawX
                 mode = 0
                 // as setas pegam o toque na hora (só no clipe selecionado)
-                val zone = handleWidth() + 8f * density
+                // área de toque maior que a alça, mas sempre sobra o meio do clipe para arrastar
+                val zone = inset + 6f * density
                 if (showHandles && (e.x <= zone || e.x >= width - zone)) {
                     mode = if (e.x <= zone) 1 else 2
                     parent?.requestDisallowInterceptTouchEvent(true)
                     onTrimStart?.invoke(mode == 1)
+                    invalidate()
                     return true
                 }
                 removeCallbacks(longPress)
@@ -241,6 +265,7 @@ class ClipBarView @JvmOverloads constructor(
                         onMoveEnd?.invoke(e.rawY - downRawY)
                     } else {
                         onTrimEnd?.invoke(m == 1)
+                        invalidate()
                     }
                     return true
                 }
@@ -257,5 +282,10 @@ class ClipBarView @JvmOverloads constructor(
             }
         }
         return super.onTouchEvent(e)
+    }
+
+    companion object {
+        /** Margem de cada lado do clipe (dp -> px): quem calcula a largura da barra soma 2 vezes isto. */
+        fun insetPx(density: Float): Int = (24f * density).toInt()
     }
 }

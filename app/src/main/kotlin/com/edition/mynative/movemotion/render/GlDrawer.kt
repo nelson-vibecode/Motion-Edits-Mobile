@@ -19,6 +19,7 @@ import java.nio.FloatBuffer
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.tan
 
@@ -75,6 +76,41 @@ class GlDrawer {
     private val rigTmp = FloatArray(6)
     private val rm0 = FloatArray(16 * 4)
     private val rm1 = FloatArray(16 * 4)
+    private val rb = FloatArray(16 * 4)
+    private var uRB = -1
+    private var uRJ = -1
+    private var uRX = -1
+    private val rj = FloatArray(16 * 4)
+    private val rx = FloatArray(16 * 4)
+    private var uRC0 = -1
+    private var uRC1 = -1
+    private var uRA = -1
+    private val rc0 = FloatArray(16 * 4)
+    private val rc1 = FloatArray(16 * 4)
+    private val ra = FloatArray(16 * 4)
+    private val rigInv2 = FloatArray(6)
+    private val rigM2 = FloatArray(6)
+
+    private fun rig_k(rg: RigData, k: Int, pv: FloatArray): Float {
+        val pi = RigTemplates.partParam(k, 0)
+        return if (pi < pv.size) pv[pi] else 0f
+    }
+
+    /** Pivot Tail da parte [k] para o shader: curvatura, início (x com a proporção), início y, ângulo do eixo; zeros se reta. */
+    private fun rigBendVec(rg: RigData, k: Int, pv: FloatArray, ar: Float, out: FloatArray, o: Int) {
+        out[o] = 0f; out[o + 1] = 0f; out[o + 2] = 0f; out[o + 3] = 0f
+        if (!rg.bendOn(k)) return
+        val deg = rig_k(rg, k, pv)
+        if (abs(deg) <= 0.01f) return
+        val sx = rg.bend[k * 5 + 1] * ar
+        val sy = rg.bend[k * 5 + 2]
+        val dx = rg.bend[k * 5 + 3] * ar - sx
+        val dy = rg.bend[k * 5 + 4] - sy
+        val len = kotlin.math.hypot(dx, dy)
+        out[o] = Math.toRadians(deg.toDouble()).toFloat() / max(len, 0.05f)
+        out[o + 1] = sx; out[o + 2] = sy
+        out[o + 3] = if (len < 1e-4f) (-Math.PI / 2).toFloat() else kotlin.math.atan2(dy, dx)
+    }
     private val rigTexes = object : LinkedHashMap<RigData, Int>(4, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RigData, Int>): Boolean {
             if (size <= 4) return false
@@ -281,6 +317,12 @@ class GlDrawer {
         uRG = GLES20.glGetUniformLocation(program, "uRG")
         uRM0 = GLES20.glGetUniformLocation(program, "uRM0[0]")
         uRM1 = GLES20.glGetUniformLocation(program, "uRM1[0]")
+        uRB = GLES20.glGetUniformLocation(program, "uRB[0]")
+        uRJ = GLES20.glGetUniformLocation(program, "uRJ[0]")
+        uRX = GLES20.glGetUniformLocation(program, "uRX[0]")
+        uRC0 = GLES20.glGetUniformLocation(program, "uRC0[0]")
+        uRC1 = GLES20.glGetUniformLocation(program, "uRC1[0]")
+        uRA = GLES20.glGetUniformLocation(program, "uRA[0]")
         uRL = GLES20.glGetUniformLocation(program, "uRL")
         uFT = GLES20.glGetUniformLocation(program, "uFT[0]")
         uFP = GLES20.glGetUniformLocation(program, "uFP[0]")
@@ -519,10 +561,54 @@ class GlDrawer {
                     RigMath.invert(rigTmp, rigInv)
                     rm0[n * 4] = rigInv[0]; rm0[n * 4 + 1] = rigInv[1]; rm0[n * 4 + 2] = rigInv[2]; rm0[n * 4 + 3] = rigInv[3]
                     rm1[n * 4] = rigInv[4]; rm1[n * 4 + 1] = rigInv[5]; rm1[n * 4 + 2] = (k + 1).toFloat(); rm1[n * 4 + 3] = 0f
+                    // Pivot Tail da parte: [curvatura (rad/unid.), início x (já com a proporção), início y, ângulo do eixo]
+                    rigBendVec(rg, k, wp.rigV!!, ar, rb, n * 4)
+                    // emenda mole (slime): região do pai perto da junta, que a parte puxa junto; e caixa da parte para pular leituras
+                    val bxs = rg.partBoxes()
+                    val rad = if (k >= 1) rg.soft * 0.09f else 0f
+                    val jxk = rg.joints[k * 2]
+                    val jyk = rg.joints[k * 2 + 1]
+                    rj[n * 4] = jxk; rj[n * 4 + 1] = jyk
+                    rj[n * 4 + 2] = (parts[k].parent + 1).toFloat(); rj[n * 4 + 3] = rad
+                    var x0 = bxs[k * 4]; var y0 = bxs[k * 4 + 1]; var x1 = bxs[k * 4 + 2]; var y1 = bxs[k * 4 + 3]
+                    if (x0 > x1) { x0 = jxk; y0 = jyk; x1 = jxk; y1 = jyk }
+                    if (rad > 0f) {
+                        x0 = min(x0, jxk - rad / ar); x1 = max(x1, jxk + rad / ar)
+                        y0 = min(y0, jyk - rad); y1 = max(y1, jyk + rad)
+                    }
+                    rx[n * 4] = x0 - 0.01f; rx[n * 4 + 1] = y0 - 0.01f; rx[n * 4 + 2] = x1 + 0.01f; rx[n * 4 + 3] = y1 + 0.01f
+                    // se um ancestral está dobrado, as partes filhas acompanham a dobra dele:
+                    // luz -> inversa do ancestral -> desfaz a curva dele -> (inversa da parte)·(ancestral) -> parte
+                    var anc = parts[k].parent
+                    while (anc >= 1 && !rg.bendOn(anc)) anc = parts[anc].parent
+                    rc0[n * 4] = 1f; rc0[n * 4 + 1] = 0f; rc0[n * 4 + 2] = 0f; rc0[n * 4 + 3] = 1f
+                    rc1[n * 4] = 0f; rc1[n * 4 + 1] = 0f; rc1[n * 4 + 2] = 0f; rc1[n * 4 + 3] = 0f
+                    ra[n * 4] = 0f; ra[n * 4 + 1] = 0f; ra[n * 4 + 2] = 0f; ra[n * 4 + 3] = 0f
+                    if (anc >= 1 && abs(rig_k(rg, anc, wp.rigV!!)) > 0.01f) {
+                        rigBendVec(rg, anc, wp.rigV!!, ar, ra, n * 4)
+                        System.arraycopy(rigPose, anc * 6, rigTmp, 0, 6)
+                        RigMath.invert(rigTmp, rigInv2)
+                        // primeira etapa passa a ser a inversa do ancestral
+                        rm0[n * 4] = rigInv2[0]; rm0[n * 4 + 1] = rigInv2[1]; rm0[n * 4 + 2] = rigInv2[2]; rm0[n * 4 + 3] = rigInv2[3]
+                        rm1[n * 4] = rigInv2[4]; rm1[n * 4 + 1] = rigInv2[5]
+                        // segunda etapa: inversa da parte depois do giro do ancestral
+                        System.arraycopy(rigPose, k * 6, rigTmp, 0, 6)
+                        RigMath.invert(rigTmp, rigInv)
+                        System.arraycopy(rigPose, anc * 6, rigTmp, 0, 6)
+                        RigMath.mul(rigInv, rigTmp, rigM2)
+                        rc0[n * 4] = rigM2[0]; rc0[n * 4 + 1] = rigM2[1]; rc0[n * 4 + 2] = rigM2[2]; rc0[n * 4 + 3] = rigM2[3]
+                        rc1[n * 4] = rigM2[4]; rc1[n * 4 + 1] = rigM2[5]
+                    }
                 }
                 GLES20.glUniform4fv(uRM0, 16, rm0, 0)
                 GLES20.glUniform4fv(uRM1, 16, rm1, 0)
-                GLES20.glUniform4f(uRG, parts.size.toFloat(), 0f, rgrow, rgrow)
+                GLES20.glUniform4fv(uRB, 16, rb, 0)
+                GLES20.glUniform4fv(uRJ, 16, rj, 0)
+                GLES20.glUniform4fv(uRX, 16, rx, 0)
+                GLES20.glUniform4fv(uRC0, 16, rc0, 0)
+                GLES20.glUniform4fv(uRC1, 16, rc1, 0)
+                GLES20.glUniform4fv(uRA, 16, ra, 0)
+                GLES20.glUniform4f(uRG, parts.size.toFloat(), ar, rgrow, rgrow)
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE6)
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, rigTexId)
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -1291,6 +1377,12 @@ class GlDrawer {
             uniform vec4 uRG;      // Rig: x = nº de partes, zw = quanto o quadro cresceu
             uniform vec4 uRM0[16]; // Rig: inversa de cada parte (a, b, c, d), do fundo para a frente
             uniform vec4 uRM1[16]; // Rig: (tx, ty, número da parte, 0)
+            uniform vec4 uRC0[16]; // Rig: 2ª etapa das filhas de uma parte dobrada
+            uniform vec4 uRC1[16];
+            uniform vec4 uRA[16];  // Rig: curva do ancestral dobrado
+            uniform vec4 uRJ[16];  // Rig: (junta x, junta y, rótulo do pai, raio da emenda mole)
+            uniform vec4 uRX[16];  // Rig: caixa da parte no desenho original
+            uniform vec4 uRB[16];  // Rig: Pivot Tail de cada parte (curvatura, início x, início y, ângulo do eixo); uRG.y = proporção
             uniform vec4 uDS;      // quantidade, ligado, largura e altura da grade
             uniform sampler2D uWM0; // área desenhada do slot 0, 1 e 2 (alfa = onde o efeito age)
             uniform sampler2D uWM1;
@@ -1666,8 +1758,17 @@ class GlDrawer {
             vec4 gAT = vec4(0.0, 0.0, 0.0, 1.0);
             vec2 gAP = vec2(0.5);
             vec2 gASC = vec2(1.0);
+            vec4 rigSample(vec2 lu);
             float auraSrc(vec2 tv, float mi) {
-                if (mi < -0.5) return texture2D(uTex, tv).a;
+                if (mi < -0.5) {
+                    // com Rig a silhueta é a do boneco já na pose (não a imagem parada)
+                    if (uRG.x > 0.5) {
+                        vec2 rl = vec2(tv.x, mix(tv.y, 1.0 - tv.y, uWFlip));
+                        rl = (rl - 0.5) * uRG.zw + 0.5;
+                        return rigSample(rl).a;
+                    }
+                    return texture2D(uTex, tv).a;
+                }
                 vec2 lv = vec2(tv.x, mix(tv.y, 1.0 - tv.y, uWFlip));
                 // mover / girar / mudar o tamanho do desenho (a busca faz o caminho inverso)
                 vec2 p = (lv - gAP - gAT.xy) * gASC;
@@ -1693,10 +1794,16 @@ class GlDrawer {
                 float wsum = 0.6;
                 float rot = 0.2;
                 float rj = 0.5;
+                // com Rig cada leitura percorre as partes: menos amostras (qualidade menor, bem mais leve)
+                float rigQ = uRG.x > 0.5 ? 1.0 : 0.0;
+                float nI = mix(12.0, 6.0, rigQ);
+                float nJ = mix(8.0, 4.0, rigQ);
                 for (int i = 0; i < 12; i++) {
+                    if (float(i) >= nI) break;
                     for (int j = 0; j < 8; j++) {
-                        float fj = (float(j) + rj) / 8.0;
-                        float ang = float(i) * 0.5236 + rot + float(j) * 0.2618 * 1.0;
+                        if (float(j) >= nJ) break;
+                        float fj = (float(j) + rj) / nJ;
+                        float ang = float(i) * (6.2832 / nI) + rot + float(j) * 0.2618 * (8.0 / nJ);
                         vec2 d = vec2(cos(ang), sin(ang));
                         float wt = 0.4 + fj;
                         acc += auraSrc(vTex + d * R * fj + lift * fj, mi) * wt;
@@ -1732,12 +1839,17 @@ class GlDrawer {
                 float dn = mix(1.0, -1.0, uWFlip);
                 float k = inten * (1.0 - flick * 0.5 * fh(ft + seed));
                 float best = 0.0;
+                float rigQa = uRG.x > 0.5 ? 1.0 : 0.0;
+                float nA = mix(16.0, 8.0, rigQa);
+                float nS = mix(5.0, 3.0, rigQa);
                 for (int i = 0; i < 16; i++) {
-                    float ang = float(i) * 0.3927;
+                    if (float(i) >= nA) break;
+                    float ang = float(i) * (6.2832 / nA);
                     vec2 d = vec2(cos(ang), sin(ang));
                     float wob = 0.55 + 0.9 * fnoise(d * 3.0 + vec2(seed, t * 2.0 * (0.3 + rise)));
                     for (int j = 1; j <= 5; j++) {
-                        float fj = clamp(float(j) / 5.0 + (fh2(vTex * 431.0 + float(i)) - 0.5) * 0.18, 0.05, 1.0);
+                        if (float(j) > nS) break;
+                        float fj = clamp(float(j) / nS + (fh2(vTex * 431.0 + float(i)) - 0.5) * 0.18, 0.05, 1.0);
                         vec2 pp = vTex + d * rad * wob * fj + vec2(0.0, dn * rise * rad * 0.9 * fj);
                         float sa = auraSrc(pp, mi);
                         best = max(best, sa * (1.0 - fj * 0.9));
@@ -1785,6 +1897,116 @@ class GlDrawer {
                 return fxOver(o, vec4(vec3(ca), ca));
             }
 
+            vec2 gUV;
+            vec2 gRL; // ponto no espaço do objeto (usado pelo Rig)
+
+            // ---- Desfoques (tipos 6 a 9) e cor (tipo 10): lidos da textura em volta do ponto, fora da caixa = vazio
+            vec4 fxTap(vec2 p) {
+                if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return vec4(0.0);
+                return texture2D(uTex, p);
+            }
+
+            vec4 fxBlur(vec4 c, vec2 uv, vec4 a, vec4 b) {
+                float kind = a.x;
+                float amt = a.y;
+                vec2 sc = uQuad / min(uQuad.x, uQuad.y);
+                vec2 ct = vec2(a.z, mix(a.w, 1.0 - a.w, uWFlip));
+                vec2 dr = vec2(cos(b.x), mix(sin(b.x), -sin(b.x), uWFlip));
+                vec4 s = vec4(0.0);
+                float ws = 0.0;
+                // um ruído por ponto troca as faixas/anéis dos poucos pontos de leitura por granulado fino
+                float jt = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+                for (int i = 0; i < 32; i++) {
+                    float t = (float(i) + jt) / 32.0;
+                    vec2 p;
+                    float w = 1.0;
+                    if (kind < 6.5) {
+                        float r = sqrt(t);
+                        float ang = float(i) * 2.39996 + jt * 6.2832;
+                        p = uv + vec2(cos(ang), sin(ang)) * r * amt / sc;
+                        w = exp(-r * r * 2.0);
+                    } else if (kind < 7.5) {
+                        p = ct + (uv - ct) * (1.0 - amt * t);
+                    } else if (kind < 8.5) {
+                        float an = (t - 0.5) * amt;
+                        vec2 d = (uv - ct) * sc;
+                        float cs = cos(an);
+                        float sn = sin(an);
+                        p = ct + vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) / sc;
+                    } else {
+                        p = uv + dr * (t - 0.5) * amt / sc;
+                    }
+                    s += fxTap(p) * w;
+                    ws += w;
+                }
+                return s / ws;
+            }
+
+            vec4 fxColor(vec4 o, vec4 a, vec4 b, vec4 c) {
+                float al = o.a;
+                vec3 rgb = al > 0.0 ? o.rgb / al : vec3(0.0);
+                rgb += a.y;
+                rgb = (rgb - 0.5) * a.z + 0.5;
+                if (abs(a.w) > 0.0001) {
+                    float cs = cos(a.w);
+                    float sn = sin(a.w);
+                    vec3 yiq = vec3(
+                        dot(rgb, vec3(0.299, 0.587, 0.114)),
+                        dot(rgb, vec3(0.596, -0.274, -0.322)),
+                        dot(rgb, vec3(0.211, -0.523, 0.312)));
+                    float i2 = yiq.y * cs - yiq.z * sn;
+                    float q2 = yiq.y * sn + yiq.z * cs;
+                    rgb = vec3(yiq.x + 0.956 * i2 + 0.621 * q2, yiq.x - 0.272 * i2 - 0.647 * q2, yiq.x - 1.106 * i2 + 1.703 * q2);
+                }
+                float g = dot(rgb, vec3(0.299, 0.587, 0.114));
+                rgb = mix(vec3(g), rgb, b.x);
+                rgb = mix(rgb, 1.0 - rgb, b.y);
+                g = dot(rgb, vec3(0.299, 0.587, 0.114));
+                rgb = mix(rgb, vec3(g), b.z);
+                vec3 tn = vec3(g) * (c.xyz * 1.7);
+                rgb = mix(rgb, tn, b.w);
+                return vec4(clamp(rgb, 0.0, 1.0) * al, al);
+            }
+
+            // Brilho de borda (tipo 11): só acende/escurece a borda virada para a luz
+            vec4 fxRim(vec4 o, vec2 uv, vec4 a, vec4 b, vec4 c) {
+                if (o.a <= 0.001) return o;
+                vec2 sc = uQuad / min(uQuad.x, uQuad.y);
+                bool rg = uRG.x > 0.5;
+                float rim = 0.0;
+                float nj = 0.0;
+                for (int j = 0; j < 5; j++) {
+                    // no Rig cada leitura monta o boneco inteiro: menos direções e passos (3 x 4) para não pesar
+                    if (rg && (j == 1 || j == 3)) continue;
+                    float ang = a.z + (float(j) - 2.0) * 0.5 * a.w;
+                    vec2 L = vec2(cos(ang), -sin(ang));
+                    float open = 0.0;
+                    float nk = 0.0;
+                    for (int k = 1; k <= 6; k++) {
+                        if (rg && k > 4) break;
+                        float kk = rg ? float(k) / 4.0 : float(k) / 6.0;
+                        float d = a.y * kk;
+                        float ta;
+                        if (rg) {
+                            ta = rigSample(gRL + L * d / sc * uRG.z).a;
+                        } else {
+                            vec2 Lt = vec2(L.x, mix(L.y, -L.y, uWFlip));
+                            ta = fxTap(uv + Lt * d / sc).a;
+                        }
+                        open += 1.0 - ta;
+                        nk += 1.0;
+                    }
+                    rim += open / nk;
+                    nj += 1.0;
+                }
+                rim /= nj;
+                rim = pow(clamp(rim, 0.0, 1.0), mix(2.5, 0.7, b.y)) * b.x;
+                if (b.z > 0.5) {
+                    return vec4(o.rgb * (1.0 - clamp(rim * 0.9, 0.0, 1.0)), o.a);
+                }
+                return vec4(o.rgb + c.xyz * rim * o.a, o.a);
+            }
+
             vec4 fxStack(vec4 o) {
                 vec2 sc = uQuad / min(uQuad.x, uQuad.y);
                 vec2 fu = vec2(vTex.x, mix(vTex.y, 1.0 - vTex.y, uWFlip));
@@ -1803,7 +2025,9 @@ class GlDrawer {
                         gASC = sc;
                         o = fxAura(o, a, b, c, uFM[i]);
                     }
-                    else o = fxSlash(o, q, sc, a, b, c);
+                    else if (a.x < 5.5) o = fxSlash(o, q, sc, a, b, c);
+                    else if (a.x > 9.5 && a.x < 10.5) o = fxColor(o, a, b, c);
+                    else if (a.x > 10.5 && a.x < 11.5) o = fxRim(o, gUV, a, b, c);
                 }
                 return clamp(o, 0.0, 1.0);
             }
@@ -1811,6 +2035,26 @@ class GlDrawer {
             vec2 rigTv(vec2 lu) { return vec2(lu.x, mix(lu.y, 1.0 - lu.y, uWFlip)); }
 
             // Rig: cada parte do boneco é lida da imagem original pela transformação inversa da pose
+            // desfaz a curva (inversa do Curvar da camada): do ponto dobrado para o original
+            vec2 rigUnbend(vec2 q, vec4 bd) {
+                vec2 ps = vec2(q.x * uRG.y, q.y);
+                vec2 dir = vec2(cos(bd.w), sin(bd.w));
+                vec2 nrm = vec2(-dir.y, dir.x);
+                vec2 dd = ps - bd.yz;
+                float al = dot(dd, dir);
+                float pe = dot(dd, nrm);
+                float rr = 1.0 / bd.x;
+                float sg = rr < 0.0 ? -1.0 : 1.0;
+                float bb = rr - pe;
+                float th = atan(al * sg, bb * sg);
+                float uu = th / bd.x;
+                if (uu > 0.0) {
+                    float vv = rr - sg * length(vec2(al, bb));
+                    ps = bd.yz + dir * uu + nrm * vv;
+                    return vec2(ps.x / uRG.y, ps.y);
+                }
+                return q;
+            }
             vec4 rigSample(vec2 lu) {
                 vec4 acc = vec4(0.0);
                 if (lu.x >= 0.0 && lu.x <= 1.0 && lu.y >= 0.0 && lu.y <= 1.0) {
@@ -1822,10 +2066,34 @@ class GlDrawer {
                     vec4 m0 = uRM0[i];
                     vec4 m1 = uRM1[i];
                     vec2 q = vec2(m0.x * lu.x + m0.y * lu.y + m1.x, m0.z * lu.x + m0.w * lu.y + m1.y);
+                    vec4 ba = uRA[i];
+                    if (abs(ba.x) > 0.000001) {
+                        q = rigUnbend(q, ba);
+                        vec4 c0 = uRC0[i];
+                        vec4 c1 = uRC1[i];
+                        q = vec2(c0.x * q.x + c0.y * q.y + c1.x, c0.z * q.x + c0.w * q.y + c1.y);
+                    }
+                    vec4 bd = uRB[i];
+                    if (abs(bd.x) > 0.000001) q = rigUnbend(q, bd);
                     if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) continue;
+                    if (ba.x == 0.0 && bd.x == 0.0) {
+                        // fora da caixa da parte: nem lê o rótulo
+                        vec4 bx = uRX[i];
+                        if (q.x < bx.x || q.x > bx.z || q.y < bx.y || q.y > bx.w) continue;
+                    }
                     float lab = texture2D(uRL, q).r * 255.0;
+                    float wgt = 0.0;
                     if (abs(lab - m1.z) < 0.5) {
-                        vec4 tc = texture2D(uTex, rigTv(q));
+                        wgt = 1.0;
+                    } else {
+                        vec4 rj = uRJ[i];
+                        if (rj.w > 0.0 && abs(lab - rj.z) < 0.5) {
+                            // emenda mole: o pedaço do pai perto da junta também é puxado pela parte, com borda suave
+                            wgt = 1.0 - smoothstep(0.0, rj.w, length((q - rj.xy) * vec2(uRG.y, 1.0)));
+                        }
+                    }
+                    if (wgt > 0.0) {
+                        vec4 tc = texture2D(uTex, rigTv(q)) * wgt;
                         acc = tc + acc * (1.0 - tc.a);
                     }
                 }
@@ -1867,6 +2135,14 @@ class GlDrawer {
                     c = s / 9.0;
                 }
                 c *= wmask;
+                #ifdef MM_WARP
+                if (uFN > 0.5 && uRG.x < 0.5) {
+                    for (int bi = 0; bi < 3; bi++) {
+                        if (float(bi) >= uFN) break;
+                        if (uFA[bi].x > 5.5 && uFA[bi].x < 9.5) c = fxBlur(c, uv, uFA[bi], uFB[bi]);
+                    }
+                }
+                #endif
                 #ifdef MM_WARP
                 if (gFix > 0.5 && uFx.z < 0.5 && uRG.x < 0.5) {
                     // "maquiagem": onde a onda deixou um buraco (a imagem original tinha cor ali, a deformada não),
@@ -1929,7 +2205,7 @@ class GlDrawer {
                 rgb = clamp(rgb * v, 0.0, 1.0);
                 vec4 oc = vec4(rgb * a, a);
                 #ifdef MM_WARP
-                if (uFN > 0.5) oc = fxStack(oc);
+                if (uFN > 0.5) { gUV = uv; gRL = rigLu; oc = fxStack(oc); }
                 #endif
                 gl_FragColor = oc * uAlpha;
             }

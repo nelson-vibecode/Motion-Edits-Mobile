@@ -446,6 +446,8 @@ object ProjectStore {
                 put("rigH", r.h)
                 put("rig", r.labelsBase64())
                 put("rigJ", JSONArray().also { ja -> for (x in r.joints) ja.put(x.toDouble()) })
+                put("rigS", r.soft.toDouble())
+                if (r.bend.any { it != 0f }) put("rigB", JSONArray().also { ja -> for (x in r.bend) ja.put(x.toDouble()) })
             }
             e.mask?.let { m ->
                 try {
@@ -485,6 +487,8 @@ object ProjectStore {
                 if (ja != null) {
                     val jf = FloatArray(ja.length()) { q -> ja.optDouble(q, 0.5).toFloat() }
                     e.rig = RigData.fromBase64(o.optInt("rigT", 0), o.optInt("rigW", 0), o.optInt("rigH", 0), rs, jf)
+                    e.rig?.soft = o.optDouble("rigS", 0.35).toFloat()
+                    o.optJSONArray("rigB")?.let { ba -> e.rig?.bend = FloatArray(ba.length()) { q -> ba.optDouble(q, 0.0).toFloat() } }
                 }
             }
             o.optString("mask", "").takeIf { it.isNotEmpty() }?.let { m ->

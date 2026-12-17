@@ -13,7 +13,7 @@ object RigEdit {
     /** Alças do boneco aparecem sobre o preview. */
     var on = true
     /** Ao mexer numa parte depois do início, grava keyframes (a primeira vez também guarda o ponto de partida em 0 s). */
-    var animate = false
+    var animate = true
     /** Parte escolhida (índice no molde). */
     var sel = 1
 

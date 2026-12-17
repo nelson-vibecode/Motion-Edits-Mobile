@@ -93,7 +93,9 @@ class ShapeEditPanel(
         val l = layer ?: return
         b.seRows.removeAllViews()
         rows = ArrayList()
-        ShapeParams.forType(l.type).forEachIndexed { i, p ->
+        // imagem/vídeo: só o Tamanho (X e Y), como nas formas; Raio, Pontos etc. são só das formas
+        val media = l.kind == LayerKind.IMAGE || l.kind == LayerKind.VIDEO
+        ShapeParams.forType(l.type).filter { !media || it.track == Track.SIZE }.forEachIndexed { i, p ->
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -305,7 +307,7 @@ class ShapeEditPanel(
     private fun showMore(anchor: View) {
         val l = layer ?: return
         val pm = PopupMenu(activity, anchor)
-        pm.menu.add(0, 1, 0, R.string.se_change_shape)
+        if (l.kind != LayerKind.IMAGE && l.kind != LayerKind.VIDEO) pm.menu.add(0, 1, 0, R.string.se_change_shape)
         pm.menu.add(0, 2, 1, R.string.se_clear_row)
         pm.menu.add(0, 3, 2, R.string.se_reset)
         pm.menu.add(0, 4, 3, if (proportional) R.string.se_prop_on else R.string.se_prop_off)

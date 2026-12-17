@@ -91,17 +91,129 @@ class EffectListPanel(
         return l.effects.firstOrNull { it.enabled && EffectRegistry.isRig(it.id) && it.rig?.hasParts() == true }
     }
 
-    private var rigPartBtn: TextView? = null
 
-    /** Parte escolhida mudou (tocou no preview): atualiza o nome no botão. */
-    fun syncRigPart() {
-        val e = rigTarget() ?: return
-        rigPartBtn?.text = rigPartText(e)
+
+    private var curvePt: TextView? = null
+    private var partPivotWin: PivotWindow? = null
+
+    private fun stylePt(on: Boolean) {
+        curvePt?.setTextColor(Color.WHITE)
+        curvePt?.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dp(10f).toFloat(); setColor(if (on) 0xFFB93CF2.toInt() else 0xFF3A2A5A.toInt())
+        }
     }
 
-    private fun rigPartText(e: LayerEffect): String {
-        val parts = RigTemplates.parts(e.rig?.template ?: 0)
-        return "Parte: " + parts.getOrNull(RigEdit.sel)?.name + " ▾"
+    /** Liga/desliga o Pivot Tail da parte escolhida: o anel/controle de girar passa a dobrar a parte a partir do ponto Início. */
+    private fun togglePartPivot() {
+        val e = rigTarget() ?: return
+        val rig = e.rig ?: return
+        val k = RigEdit.sel
+        if (k < 1) { android.widget.Toast.makeText(activity, "O quadril não curva; escolha outra parte", android.widget.Toast.LENGTH_SHORT).show(); return }
+        rig.ensureBend()
+        val on = !rig.bendOn(k)
+        rig.bend[k * 5] = if (on) 1f else 0f
+        if (on && rig.bend[k * 5 + 1] == 0f && rig.bend[k * 5 + 2] == 0f && rig.bend[k * 5 + 3] == 0f && rig.bend[k * 5 + 4] == 0f) {
+            val en = FloatArray(2)
+            RigMath.endOf(rig, k, en)
+            rig.bend[k * 5 + 1] = rig.joints[k * 2]; rig.bend[k * 5 + 2] = rig.joints[k * 2 + 1]
+            rig.bend[k * 5 + 3] = en[0]; rig.bend[k * 5 + 4] = en[1]
+        }
+        stylePt(on)
+        if (on) openPartPivotWin(rig, k) else partPivotWin?.hide()
+        onChange(); onCommit()
+    }
+
+    private fun openPartPivotWin(rig: RigData, k: Int) {
+        val w = partPivotWin ?: PivotWindow(
+            activity as androidx.appcompat.app.AppCompatActivity,
+            onMove = { which, fx, fy ->
+                val r = rigTarget()?.rig
+                if (r != null && RigEdit.sel >= 1 && r.bendOn(RigEdit.sel)) {
+                    val o = RigEdit.sel * 5 + 1 + which * 2
+                    r.bend[o] = fx.coerceIn(-0.5f, 1.5f); r.bend[o + 1] = fy.coerceIn(-0.5f, 1.5f)
+                    onChange()
+                }
+            },
+            onEnd = { onCommit() },
+            onClosed = {}
+        ).also { partPivotWin = it }
+        w.setState(rig.w.toFloat(), rig.h.toFloat(), rig.bend[k * 5 + 1], rig.bend[k * 5 + 2], rig.bend[k * 5 + 3], rig.bend[k * 5 + 4])
+        if (!w.isShown) w.show()
+    }
+
+    private var curveCard: android.widget.LinearLayout? = null
+    private var curveBar: android.widget.SeekBar? = null
+    private var curveTitle: TextView? = null
+    private var curveBusy = false
+
+    /** Tocou numa parte do boneco na preview: mostra um cartão no canto de baixo para curvar (girar) só essa parte. */
+    fun showPartCurve() {
+        val e = rigTarget() ?: return
+        val l = layer ?: return
+        val k = RigEdit.sel
+        val pi = RigEdit.paramsOf(k)[0]
+        val rel = { currentTime() - l.start }
+        if (curveCard == null) {
+            val host = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
+            val card = android.widget.LinearLayout(activity)
+            card.orientation = android.widget.LinearLayout.VERTICAL
+            card.setPadding(dp(12f), dp(6f), dp(12f), dp(8f))
+            card.elevation = dp(20f).toFloat()
+            card.background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(14f).toFloat(); setColor(0xF01E1238.toInt()); setStroke(dp(1f), 0xFF5A4A80.toInt())
+            }
+            val head = android.widget.LinearLayout(activity)
+            head.gravity = android.view.Gravity.CENTER_VERTICAL
+            val t = TextView(activity); t.setTextColor(Color.WHITE); t.textSize = 13f
+            head.addView(t, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+            val pt = TextView(activity); pt.textSize = 12f; pt.gravity = android.view.Gravity.CENTER
+            pt.setPadding(dp(10f), dp(4f), dp(10f), dp(4f)); pt.text = "Pivot Tail"
+            pt.setOnClickListener { togglePartPivot() }
+            head.addView(pt)
+            curvePt = pt
+            val x = TextView(activity); x.text = "✕"; x.setTextColor(Color.WHITE); x.textSize = 18f
+            x.setPadding(dp(10f), 0, 0, 0)
+            x.setOnClickListener { host.removeView(card); curveCard = null; partPivotWin?.hide() }
+            head.addView(x)
+            card.addView(head)
+            val sb = android.widget.SeekBar(activity)
+            sb.max = 720
+            sb.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: android.widget.SeekBar?, v: Int, user: Boolean) {
+                    if (!user || curveBusy) return
+                    val ee = rigTarget() ?: return
+                    val ll = layer ?: return
+                    RigEdit.write(ee, RigEdit.paramsOf(RigEdit.sel)[0], (v - 360) / 2f, currentTime() - ll.start)
+                    onChange()
+                }
+                override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(s: android.widget.SeekBar?) { onCommit() }
+            })
+            card.addView(sb, android.widget.LinearLayout.LayoutParams(-1, -2))
+            val lp = android.widget.FrameLayout.LayoutParams(dp(230f), -2, android.view.Gravity.BOTTOM or android.view.Gravity.START)
+            lp.setMargins(dp(10f), 0, 0, dp(150f))
+            host.addView(card, lp)
+            curveCard = card; curveBar = sb; curveTitle = t
+        }
+        val rg0 = e.rig
+        val on0 = rg0?.bendOn(k) == true
+        stylePt(on0)
+        if (on0 && rg0 != null) { if (partPivotWin?.isShown == true) openPartPivotWin(rg0, k) } else partPivotWin?.hide()
+        curveTitle?.text = (if (on0) "Pivot Tail · " else "Girar · ") + RigTemplates.parts(e.rig!!.template).getOrNull(k)?.name
+        curveBusy = true
+        curveBar?.progress = (e.valueAt(pi, rel()).coerceIn(-180f, 180f) * 2f + 360f).toInt()
+        curveBusy = false
+    }
+
+    private val rigPartChips = ArrayList<TextView>()
+    private var rigPartScroll: android.widget.HorizontalScrollView? = null
+
+    /** Parte escolhida (no preview ou na fileira): destaca o botão dela e leva o ◆/curva do trilho para ela. */
+    fun syncRigPart() {
+        val e = rigTarget() ?: return
+        for ((k, c) in rigPartChips.withIndex()) setChipOn(c, k == RigEdit.sel)
+        rigPartChips.getOrNull(RigEdit.sel)?.let { c -> rigPartScroll?.post { rigPartScroll?.smoothScrollTo(maxOf(0, c.left - dp(40f)), 0) } }
+        select(e, RigEdit.paramsOf(RigEdit.sel)[0])
     }
 
     private fun dp(v: Float) = (v * activity.resources.displayMetrics.density).toInt()
@@ -140,10 +252,11 @@ class EffectListPanel(
         (t.background as? android.graphics.drawable.GradientDrawable)?.setColor(if (on) Color.parseColor("#B02FD0") else Color.parseColor("#2A1F3D"))
     }
 
-    /** Barra do boneco no topo do efeito: editar na tela, animar, escolher parte, zerar, gravar pose. */
+    /** Barra do boneco (mínima): gravar/editar/juntas, fileira de partes, zerar e pose. Os keyframes usam o ◆ e a curva do trilho. */
     private fun rigBar(l: ShapeLayer, e: LayerEffect): View {
         val box = android.widget.LinearLayout(activity)
         box.orientation = android.widget.LinearLayout.VERTICAL
+        rigPartChips.clear()
         if (e.rig?.hasParts() != true) {
             val hint = TextView(activity)
             hint.text = "Primeiro monte o boneco: posicione as juntas e recorte as partes."
@@ -155,34 +268,47 @@ class EffectListPanel(
             return box
         }
         val parts = RigTemplates.parts(e.rig!!.template)
-        val tgl = chip(if (RigEdit.on) "Editar na tela: LIGADO" else "Editar na tela: DESLIGADO", RigEdit.on) { t ->
+        if (RigEdit.sel !in parts.indices) RigEdit.sel = 1
+        val rel = { currentTime() - l.start }
+
+        // linha 1: gravar (keyframe automático), editar no preview, juntas
+        val rec = chip(if (RigEdit.animate) "● Gravando" else "○ Gravar", RigEdit.animate) { t ->
+            RigEdit.animate = !RigEdit.animate
+            t.text = if (RigEdit.animate) "● Gravando" else "○ Gravar"
+            setChipOn(t, RigEdit.animate)
+            if (RigEdit.animate) Toast.makeText(activity, "Leve o tempo para a frente e mexa o boneco: vira keyframe sozinho", Toast.LENGTH_LONG).show()
+        }
+        val tgl = chip(if (RigEdit.on) "✎ Na tela" else "✎ Desligado", RigEdit.on) { t ->
             RigEdit.on = !RigEdit.on
-            t.text = if (RigEdit.on) "Editar na tela: LIGADO" else "Editar na tela: DESLIGADO"
+            t.text = if (RigEdit.on) "✎ Na tela" else "✎ Desligado"
             setChipOn(t, RigEdit.on)
             onRigUi()
         }
-        val anim = chip(if (RigEdit.animate) "Animar ◆: LIGADO" else "Animar ◆: DESLIGADO", RigEdit.animate) { t ->
-            RigEdit.animate = !RigEdit.animate
-            t.text = if (RigEdit.animate) "Animar ◆: LIGADO" else "Animar ◆: DESLIGADO"
-            setChipOn(t, RigEdit.animate)
-            if (RigEdit.animate) Toast.makeText(activity, "Leve o tempo para a frente e mexa o boneco: cada mudança vira keyframe", Toast.LENGTH_LONG).show()
-        }
-        box.addView(chipRow(tgl, anim))
-        if (RigEdit.sel !in parts.indices) RigEdit.sel = 1
-        val pick = chip(rigPartText(e)) { v ->
-            val pm = PopupMenu(activity, v)
-            for (k in parts.indices) pm.menu.add(0, k, k, parts[k].name)
-            pm.setOnMenuItemClickListener {
-                RigEdit.sel = it.itemId
+        box.addView(chipRow(rec, tgl, chip("Juntas…") { onEditArea(l, e) }))
+
+        // linha 2: todas as partes numa fileira que rola (escolha rápida, sem menu)
+        val strip = android.widget.LinearLayout(activity)
+        strip.orientation = android.widget.LinearLayout.HORIZONTAL
+        strip.setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+        for (k in parts.indices) {
+            val c = chip(parts[k].name, k == RigEdit.sel) { _ ->
+                RigEdit.sel = k
                 syncRigPart()
                 onRigUi()
-                true
             }
-            pm.show()
+            c.setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+            val lp = android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.setMargins(dp(3f), 0, dp(3f), 0)
+            strip.addView(c, lp)
+            rigPartChips.add(c)
         }
-        rigPartBtn = pick
-        box.addView(chipRow(pick))
-        val rel = { currentTime() - l.start }
+        val hs = android.widget.HorizontalScrollView(activity)
+        hs.isHorizontalScrollBarEnabled = false
+        hs.addView(strip)
+        rigPartScroll = hs
+        box.addView(hs)
+
+        // linha 3: zerar e pose
         val zp = chip("Zerar parte") {
             for (i in RigEdit.paramsOf(RigEdit.sel)) RigEdit.write(e, i, RigEdit.restValue(e.rig!!.template, i), rel())
             onChange(); onCommit()
@@ -191,19 +317,28 @@ class EffectListPanel(
             for (i in e.values.indices) RigEdit.write(e, i, RigEdit.restValue(e.rig!!.template, i), rel())
             onChange(); onCommit()
         }
-        val ka = chip("◆ Pose toda") {
+        val ka = chip("◆ Pose") {
             RigEdit.keyAll(e, rel())
             onChange(); onCommit()
             Toast.makeText(activity, "Pose gravada neste instante", Toast.LENGTH_SHORT).show()
         }
-        box.addView(chipRow(zp, za, ka))
-        box.addView(chipRow(chip("Editar juntas e partes…") { onEditArea(l, e) }))
+        val gr = chip("Grudar " + Math.round((e.rig?.soft ?: 0f) * 100f) + "%") { t ->
+            val r = e.rig ?: return@chip
+            val steps = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)
+            val next = steps.firstOrNull { it > r.soft + 0.01f } ?: 0f
+            r.soft = next
+            t.text = "Grudar " + Math.round(next * 100f) + "%"
+            onChange(); onCommit()
+        }
+        box.addView(chipRow(zp, za, ka, gr))
         val tip = TextView(activity)
-        tip.text = "No preview: círculo na ponta = girar · quadrado na junta = mover · losango = tamanho. Toque numa parte para escolher."
+        tip.text = "◆ e curva do trilho valem para a parte escolhida · no preview: ● girar · ■ mover · ◆ tamanho"
         tip.setTextColor(Color.parseColor("#9D93B3"))
-        tip.textSize = 12f
-        tip.setPadding(dp(14f), dp(4f), dp(14f), dp(8f))
+        tip.textSize = 11f
+        tip.setPadding(dp(14f), dp(2f), dp(14f), dp(6f))
         box.addView(tip)
+        // a parte escolhida já é a do ◆/curva do trilho
+        if (selEffect !== e) { selEffect = e; selParam = RigEdit.paramsOf(RigEdit.sel)[0] }
         return box
     }
 
@@ -300,7 +435,7 @@ class EffectListPanel(
             row.findViewById<View>(R.id.fxRowMore).setOnClickListener { v -> effectMenu(v, e, def) }
             if (EffectRegistry.isRig(e.id)) body.addView(rigBar(l, e))
             var skip = -1
-            for (i in def.params.indices) {
+            for (i in (if (EffectRegistry.isRig(e.id)) IntRange.EMPTY else def.params.indices)) {
                 if (i == skip) continue
                 if (def.params[i].hidden) continue
                 val cond = def.params[i].showIf
@@ -455,8 +590,22 @@ class EffectListPanel(
             Toast.makeText(activity, "Toque no nome de uma propriedade", Toast.LENGTH_SHORT).show()
             return
         }
-        val i = selParam
         val rel = currentTime() - l.start
+        if (EffectRegistry.isRig(e.id) && e.rig?.hasParts() == true) {
+            // boneco: o ◆ liga/desliga o keyframe da parte inteira (girar, mover X/Y e tamanho) neste instante
+            val ps = RigEdit.paramsOf(RigEdit.sel)
+            if (ps.any { e.keyAt(it, rel) != null }) {
+                for (p in ps) e.keyAt(p, rel)?.let { k ->
+                    e.keys[p].remove(k)
+                    if (e.keys[p].size == 1) { e.values[p] = e.keys[p][0].v; e.keys[p].clear() }
+                }
+            } else {
+                for (p in ps) insertKey(e, p, rel, if (e.keys[p].isEmpty()) e.values[p] else e.valueAt(p, rel))
+            }
+            refreshTime(); onChange(); onCommit()
+            return
+        }
+        val i = selParam
         val k = e.keyAt(i, rel)
         if (k != null) {
             e.keys[i].remove(k)
@@ -610,6 +759,18 @@ class EffectListPanel(
 /** Nomes (em português) dos efeitos pelo id, para o título da linha. */
 object EffectCatalogTitles {
     fun of(id: String): String = when (id) {
+        "rim_light" -> "Brilho de borda"
+        "blur_gaussian" -> "Desfoque gaussiano"
+        "blur_radial" -> "Desfoque radial (zoom)"
+        "blur_rotational" -> "Desfoque rotacional"
+        "blur_directional" -> "Desfoque direcional"
+        "color_bright_contrast" -> "Brilho e contraste"
+        "color_hue_saturation" -> "Matiz e saturação"
+        "color_invert" -> "Inverter cores"
+        "color_black_white" -> "Preto e branco"
+        "color_tint" -> "Tom (tint)"
+        "opacity_blink" -> "Piscar"
+        "opacity_pulse" -> "Pulsar opacidade"
         "random_offset" -> "Deslocamento aleatório"
         "scale_assist" -> "Assistência de Escala"
         "raster_transform" -> "Transformação Raster"

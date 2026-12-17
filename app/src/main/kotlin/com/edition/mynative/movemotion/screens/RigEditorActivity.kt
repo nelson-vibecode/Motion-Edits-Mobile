@@ -52,6 +52,8 @@ class RigEditorActivity : AppCompatActivity() {
     private var bgPath = ""
     private var partChips = ArrayList<Button>()
     private var firstPartsOpen = true
+    /** Pontos que a IA tirou (fundo): ficam fora do boneco (rótulo 255) mesmo quando divide de novo. */
+    private var discard: BooleanArray? = null
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
 
@@ -129,6 +131,7 @@ class RigEditorActivity : AppCompatActivity() {
             val bx = RigMath.alphaBox(alpha, gw, gh)
             RigData(template, gw, gh, ByteArray(gw * gh), RigTemplates.defaultJoints(template, bx[0], bx[1], bx[2], bx[3]))
         }
+        if (rig.labels.any { (it.toInt() and 255) == 255 }) discard = BooleanArray(rig.labels.size) { (rig.labels[it].toInt() and 255) == 255 }
         pose = intent.getFloatArrayExtra("pose")?.takeIf { it.size == RigTemplates.paramCount(template) }
             ?: RigTemplates.restPose(template)
         mode = if (loaded != null && rig.hasParts()) RigCanvasView.PARTS else RigCanvasView.JOINTS
@@ -308,12 +311,15 @@ class RigEditorActivity : AppCompatActivity() {
     private fun autoSplit(say: Boolean) {
         val ar = bg.width.toFloat() / bg.height
         val lab = RigMath.autoLabels(rig.template, rig.joints, alpha, rig.w, rig.h, ar)
+        discard?.let { d -> for (i in lab.indices) if (d[i]) lab[i] = 255.toByte() }
         System.arraycopy(lab, 0, rig.labels, 0, lab.size)
         changed = true
         canvasView.invalidateOverlay()
         if (partChips.isNotEmpty()) refreshChips()
         if (say) Toast.makeText(this, "Dividido pelas juntas. Ajuste cada parte se precisar.", Toast.LENGTH_SHORT).show()
     }
+
+    private var paintedByHand = false
 
     private fun drawPart() {
         val w = rig.w
@@ -351,7 +357,7 @@ class RigEditorActivity : AppCompatActivity() {
             if (inMask && visible) rig.labels[i] = id
             else if (!inMask && rig.labels[i] == id) rig.labels[i] = 0
         }
-        RigMath.dilateLabels(rig.labels, alpha, rig.w, rig.h, 2)
+        paintedByHand = true
         changed = true
         canvasView.invalidateOverlay()
         refreshChips()
@@ -394,6 +400,8 @@ class RigEditorActivity : AppCompatActivity() {
         if (rig.hasParts()) {
             // contorno parado das bordas macias: estende cada parte um pouco
             RigMath.dilateLabels(rig.labels, alpha, rig.w, rig.h, 1)
+            // pintou partes à mão: o que ficou sem pintar (fundo) é removido
+            if (paintedByHand) for (i in rig.labels.indices) if (rig.labels[i].toInt() == 0) rig.labels[i] = 255.toByte()
             try {
                 val f = File(cacheDir, "rig_out.bin")
                 rig.writeTo(f)
