@@ -173,11 +173,13 @@ class CompositionView @JvmOverloads constructor(
 
     // ---- Geometria em pixels (a rotação é feita no espaço de pixels) ----
 
-    private fun cx(l: ShapeLayer) = (l.x + l.w / 2f) * width
-    private fun cy(l: ShapeLayer) = (l.y + l.h / 2f) * height
-    private fun hw(l: ShapeLayer) = l.w * width / 2f
-    private fun hh(l: ShapeLayer) = l.h * height / 2f
-    private fun rad(l: ShapeLayer) = Math.toRadians(l.rotation.toDouble())
+    // o que o pai manda ("Mover com") entra na geometria: a moldura fica onde o objeto aparece
+    private fun cx(l: ShapeLayer) = (l.x + l.w / 2f + l.link[0]) * width
+    private fun cy(l: ShapeLayer) = (l.y + l.h / 2f + l.link[1]) * height
+    private fun hw(l: ShapeLayer) = l.w * l.link[2] * width / 2f
+    private fun hh(l: ShapeLayer) = l.h * l.link[3] * height / 2f
+    private fun rot(l: ShapeLayer) = l.rotation + l.link[4]
+    private fun rad(l: ShapeLayer) = Math.toRadians(rot(l).toDouble())
 
     /** Alças: 0 TL, 1 T, 2 TR, 3 R, 4 BR, 5 B, 6 BL, 7 L (coordenadas locais, sem rotação). */
     private fun handleLocal(i: Int, hw: Float, hh: Float, out: FloatArray) {
@@ -239,12 +241,30 @@ class CompositionView @JvmOverloads constructor(
         return true
     }
 
+    private val nullPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFB4B8C2.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    /** Marca do objeto Nulo (ele não desenha nada): círculo com cruz no centro. */
+    private fun drawNullMarker(canvas: Canvas, l: ShapeLayer) {
+        val x = cx(l)
+        val y = cy(l)
+        val r = 12f * density
+        canvas.drawCircle(x, y, r, nullPaint)
+        canvas.drawLine(x - r * 1.6f, y, x + r * 1.6f, y, nullPaint)
+        canvas.drawLine(x, y - r * 1.6f, x, y + r * 1.6f, nullPaint)
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        for (nl in layers) if (nl.isNull && pickable(nl)) drawNullMarker(canvas, nl)
         val rl = rigLayer()
         if (rl != null) {
             val sv = canvas.save()
-            canvas.rotate(rl.rotation, cx(rl), cy(rl))
+            canvas.rotate(rot(rl), cx(rl), cy(rl))
             canvas.translate(cx(rl), cy(rl))
             rigOv.draw(canvas, hw(rl), hh(rl))
             canvas.restoreToCount(sv)
@@ -256,7 +276,7 @@ class CompositionView @JvmOverloads constructor(
             for (l in layers) {
                 if (l.id !in multiIds || !pickable(l)) continue
                 val save = canvas.save()
-                canvas.rotate(l.rotation, cx(l), cy(l))
+                canvas.rotate(rot(l), cx(l), cy(l))
                 canvas.drawRect(cx(l) - hw(l), cy(l) - hh(l), cx(l) + hw(l), cy(l) + hh(l), multiFill)
                 canvas.drawRect(cx(l) - hw(l), cy(l) - hh(l), cx(l) + hw(l), cy(l) + hh(l), multiFrame)
                 canvas.restoreToCount(save)
@@ -270,7 +290,7 @@ class CompositionView @JvmOverloads constructor(
         val hw = hw(sel)
         val hh = hh(sel)
         val save = canvas.save()
-        canvas.rotate(sel.rotation, cx, cy)
+        canvas.rotate(rot(sel), cx, cy)
         canvas.drawRect(cx - hw, cy - hh, cx + hw, cy + hh, frame)
         val radius = 7f * density
         for (i in 0 until 8) {
@@ -296,6 +316,37 @@ class CompositionView @JvmOverloads constructor(
             canvas.drawLine(px, py - r * 1.8f, px, py + r * 1.8f, pivotRing)
         }
         canvas.restoreToCount(save)
+        drawParentLink(canvas, sel)
+    }
+
+    private val linkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xCCFFFFFF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    /** Objeto ligado a um pai ("Mover com"): uma seta cinza do filho até o pai. */
+    private fun drawParentLink(canvas: Canvas, child: ShapeLayer) {
+        val pid = child.parentId ?: return
+        val parent = layers.firstOrNull { it.id == pid } ?: return
+        val x0 = cx(child)
+        val y0 = cy(child)
+        val x1 = cx(parent)
+        val y1 = cy(parent)
+        val dx = x1 - x0
+        val dy = y1 - y0
+        val len = Math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+        if (len < 4f * density) return
+        canvas.drawLine(x0, y0, x1, y1, linkPaint)
+        // ponta da seta no pai
+        val ux = dx / len
+        val uy = dy / len
+        val a = 9f * density
+        val bx = x1 - ux * a
+        val by = y1 - uy * a
+        canvas.drawLine(x1, y1, bx - uy * a * 0.55f, by + ux * a * 0.55f, linkPaint)
+        canvas.drawLine(x1, y1, bx + uy * a * 0.55f, by - ux * a * 0.55f, linkPaint)
     }
 
     /** Ponto de tela -> coordenadas locais da camada (centro na origem, sem rotação). */
@@ -325,6 +376,10 @@ class CompositionView @JvmOverloads constructor(
     }
 
     private fun hitLayer(l: ShapeLayer, x: Float, y: Float): Boolean {
+        // Nulo não desenha nada: sem estar selecionado só a marca do centro recebe o toque (não rouba toques dos outros)
+        if (l.isNull && l.id != selectedId) {
+            return Math.hypot((x - cx(l)).toDouble(), (y - cy(l)).toDouble()) <= 26f * density
+        }
         toLocal(l, x, y, tmp)
         val slop = 6f * density
         return kotlin.math.abs(tmp[0]) <= hw(l) + slop && kotlin.math.abs(tmp[1]) <= hh(l) + slop

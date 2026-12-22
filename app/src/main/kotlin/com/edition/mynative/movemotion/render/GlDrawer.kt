@@ -168,10 +168,10 @@ class GlDrawer {
     private val ptB = FloatArray(24 * 4)
     private var uQuad = -1
     private var uWFlip = -1
-    private var warpWasOn = false
     private var uWM0 = -1
     private var uWM1 = -1
     private var uWM2 = -1
+    private var uLod = -1
     private val wmTex = IntArray(3)
 
     /** Texturas das áreas desenhadas (cache por imagem + suavidade, as mais antigas saem). */
@@ -280,60 +280,215 @@ class GlDrawer {
             .apply { put(a); position(0) }
     }
 
-    /** Precisa de um contexto GL atual. */
+    /** Um programa de shader (variante) com as localizações dos uniforms dele. */
+    private class Prog(val id: Int, val locs: IntArray)
+
+    /** Sem distorção (camadas comuns): o shader mais leve, usado na maioria dos desenhos. */
+    private var progLight: Prog? = null
+
+    /** Com distorção (ondas, pontos, deformação, área desenhada), sem efeitos por cima nem Rig. Compila ao usar. */
+    private var progWarp: Prog? = null
+
+    /** Completo (efeitos por cima e Rig): o mais pesado, só quando a camada precisa. Compila ao usar. */
+    private var progFull: Prog? = null
+    private var warpFailed = false
+    private var fullFailed = false
+    private var cur: Prog? = null
+    private var viewW = 1f
+    private var viewH = 1f
+
+    /** Nomes dos uniforms, na ordem em que [applyLocs] os distribui pelos campos. */
+    private val locNames = arrayOf(
+        "uRect",
+        "uTex",
+        "uAlpha",
+        "uBox",
+        "uRot",
+        "uView",
+        "uAdj",
+        "uFx",
+        "uTilt",
+        "uSkew",
+        "uBend",
+        "uFlip",
+        "uMask",
+        "uUseMask",
+        "uRimCol",
+        "uRimR",
+        "uGrow",
+        "uZ",
+        "uWA[0]",
+        "uWB[0]",
+        "uWC[0]",
+        "uPP[0]",
+        "uPQ[0]",
+        "uPN",
+        "uFA[0]",
+        "uFB[0]",
+        "uFC[0]",
+        "uFN",
+        "uFM",
+        "uRG",
+        "uRM0[0]",
+        "uRM1[0]",
+        "uRB[0]",
+        "uRJ[0]",
+        "uRX[0]",
+        "uRC0[0]",
+        "uRC1[0]",
+        "uRA[0]",
+        "uRL",
+        "uFT[0]",
+        "uFP[0]",
+        "uDF",
+        "uDS",
+        "uQuad",
+        "uWFlip",
+        "uWM0",
+        "uWM1",
+        "uWM2",
+        "uLod"
+    )
+
+    private fun applyLocs(a: IntArray) {
+        uRect = a[0]
+        uTex = a[1]
+        uAlpha = a[2]
+        uBox = a[3]
+        uRot = a[4]
+        uView = a[5]
+        uAdj = a[6]
+        uFx = a[7]
+        uTilt = a[8]
+        uSkew = a[9]
+        uBend = a[10]
+        uFlip = a[11]
+        uMask = a[12]
+        uUseMask = a[13]
+        uRimCol = a[14]
+        uRimR = a[15]
+        uGrow = a[16]
+        uZ = a[17]
+        uWA = a[18]
+        uWB = a[19]
+        uWC = a[20]
+        uPP = a[21]
+        uPQ = a[22]
+        uPN = a[23]
+        uFA = a[24]
+        uFB = a[25]
+        uFC = a[26]
+        uFN = a[27]
+        uFM = a[28]
+        uRG = a[29]
+        uRM0 = a[30]
+        uRM1 = a[31]
+        uRB = a[32]
+        uRJ = a[33]
+        uRX = a[34]
+        uRC0 = a[35]
+        uRC1 = a[36]
+        uRA = a[37]
+        uRL = a[38]
+        uFT = a[39]
+        uFP = a[40]
+        uDF = a[41]
+        uDS = a[42]
+        uQuad = a[43]
+        uWFlip = a[44]
+        uWM0 = a[45]
+        uWM1 = a[46]
+        uWM2 = a[47]
+        uLod = a[48]
+    }
+
+    /** Precisa de um contexto GL atual. Só o shader leve é compilado aqui; os outros compilam quando alguma camada precisa. */
     fun init(): Boolean {
-        program = buildProgram()
-        if (program == 0) return false
-        aPos = GLES20.glGetAttribLocation(program, "aPos")
-        uRect = GLES20.glGetUniformLocation(program, "uRect")
-        uTex = GLES20.glGetUniformLocation(program, "uTex")
-        uAlpha = GLES20.glGetUniformLocation(program, "uAlpha")
-        uBox = GLES20.glGetUniformLocation(program, "uBox")
-        uRot = GLES20.glGetUniformLocation(program, "uRot")
-        uView = GLES20.glGetUniformLocation(program, "uView")
-        uAdj = GLES20.glGetUniformLocation(program, "uAdj")
-        uFx = GLES20.glGetUniformLocation(program, "uFx")
-        uTilt = GLES20.glGetUniformLocation(program, "uTilt")
-        uSkew = GLES20.glGetUniformLocation(program, "uSkew")
-        uBend = GLES20.glGetUniformLocation(program, "uBend")
-        uFlip = GLES20.glGetUniformLocation(program, "uFlip")
-        uMask = GLES20.glGetUniformLocation(program, "uMask")
-        uUseMask = GLES20.glGetUniformLocation(program, "uUseMask")
-        uRimCol = GLES20.glGetUniformLocation(program, "uRimCol")
-        uRimR = GLES20.glGetUniformLocation(program, "uRimR")
-        uGrow = GLES20.glGetUniformLocation(program, "uGrow")
-        uZ = GLES20.glGetUniformLocation(program, "uZ")
-        uWA = GLES20.glGetUniformLocation(program, "uWA[0]")
-        uWB = GLES20.glGetUniformLocation(program, "uWB[0]")
-        uWC = GLES20.glGetUniformLocation(program, "uWC[0]")
-        uPP = GLES20.glGetUniformLocation(program, "uPP[0]")
-        uPQ = GLES20.glGetUniformLocation(program, "uPQ[0]")
-        uPN = GLES20.glGetUniformLocation(program, "uPN")
-        uFA = GLES20.glGetUniformLocation(program, "uFA[0]")
-        uFB = GLES20.glGetUniformLocation(program, "uFB[0]")
-        uFC = GLES20.glGetUniformLocation(program, "uFC[0]")
-        uFN = GLES20.glGetUniformLocation(program, "uFN")
-        uFM = GLES20.glGetUniformLocation(program, "uFM")
-        uRG = GLES20.glGetUniformLocation(program, "uRG")
-        uRM0 = GLES20.glGetUniformLocation(program, "uRM0[0]")
-        uRM1 = GLES20.glGetUniformLocation(program, "uRM1[0]")
-        uRB = GLES20.glGetUniformLocation(program, "uRB[0]")
-        uRJ = GLES20.glGetUniformLocation(program, "uRJ[0]")
-        uRX = GLES20.glGetUniformLocation(program, "uRX[0]")
-        uRC0 = GLES20.glGetUniformLocation(program, "uRC0[0]")
-        uRC1 = GLES20.glGetUniformLocation(program, "uRC1[0]")
-        uRA = GLES20.glGetUniformLocation(program, "uRA[0]")
-        uRL = GLES20.glGetUniformLocation(program, "uRL")
-        uFT = GLES20.glGetUniformLocation(program, "uFT[0]")
-        uFP = GLES20.glGetUniformLocation(program, "uFP[0]")
-        uDF = GLES20.glGetUniformLocation(program, "uDF")
-        uDS = GLES20.glGetUniformLocation(program, "uDS")
-        uQuad = GLES20.glGetUniformLocation(program, "uQuad")
-        uWFlip = GLES20.glGetUniformLocation(program, "uWFlip")
-        uWM0 = GLES20.glGetUniformLocation(program, "uWM0")
-        uWM1 = GLES20.glGetUniformLocation(program, "uWM1")
-        uWM2 = GLES20.glGetUniformLocation(program, "uWM2")
+        warpFailed = false
+        fullFailed = false
+        // o nome da GPU ajuda a escolher o nível-base de qualidade dos efeitos (aparelho com GPU fraca)
+        try {
+            com.edition.mynative.movemotion.engine.DeviceTier.noteGpu(GLES20.glGetString(GLES20.GL_RENDERER))
+        } catch (_: Throwable) {
+        }
+        val p = linkVariant(0) ?: return false
+        progLight = p
+        aPos = 0
+        cur = null
+        useProg(p, true)
         return true
+    }
+
+    /** [flags]: 1 = distorção (MM_WARP), 2 = efeitos por cima e Rig (MM_FX). Devolve null se o aparelho recusar. */
+    private fun linkVariant(flags: Int): Prog? {
+        val vs = compile(GLES20.GL_VERTEX_SHADER, VERTEX)
+        if (vs == 0) return null
+        val defs = (if (flags and 1 != 0) "#define MM_WARP\n" else "") + (if (flags and 2 != 0) "#define MM_FX\n" else "")
+        val fs = compile(GLES20.GL_FRAGMENT_SHADER, defs + FRAGMENT)
+        if (fs == 0) {
+            GLES20.glDeleteShader(vs)
+            return null
+        }
+        val p = GLES20.glCreateProgram()
+        GLES20.glAttachShader(p, vs)
+        GLES20.glAttachShader(p, fs)
+        // a posição do vértice fica sempre no atributo 0, igual nas três variantes
+        GLES20.glBindAttribLocation(p, 0, "aPos")
+        GLES20.glLinkProgram(p)
+        GLES20.glDeleteShader(vs)
+        GLES20.glDeleteShader(fs)
+        val ok = IntArray(1)
+        GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
+        if (ok[0] == 0) {
+            GLES20.glDeleteProgram(p)
+            return null
+        }
+        return Prog(p, IntArray(locNames.size) { GLES20.glGetUniformLocation(p, locNames[it]) })
+    }
+
+    /** A variante com distorção ([full] = com efeitos por cima e Rig); compila na primeira vez. Null se não compilar. */
+    private fun variantWarp(full: Boolean): Prog? {
+        if (full) {
+            if (progFull == null && !fullFailed) {
+                progFull = linkVariant(3)
+                if (progFull == null) fullFailed = true
+            }
+            return progFull
+        }
+        if (progWarp == null && !warpFailed) {
+            progWarp = linkVariant(1)
+            if (progWarp == null) warpFailed = true
+        }
+        return progWarp
+    }
+
+    /**
+     * Liga o programa [p] e refaz nele o que vale para o desenho todo: unidades das texturas, grade padrão e o
+     * tamanho da saída. Cada programa guarda os seus próprios uniforms, então isto roda ao TROCAR de programa.
+     */
+    private fun useProg(p: Prog, force: Boolean = false) {
+        if (!force && cur === p) return
+        cur = p
+        program = p.id
+        GLES20.glUseProgram(p.id)
+        applyLocs(p.locs)
+        GLES20.glUniform1i(uTex, 0)
+        GLES20.glUniform1i(uMask, 1)
+        GLES20.glUniform1i(uWM0, 2)
+        GLES20.glUniform1i(uWM1, 3)
+        GLES20.glUniform1i(uWM2, 4)
+        GLES20.glUniform1i(uDF, 5)
+        GLES20.glUniform1i(uRL, 6)
+        GLES20.glUniform4f(uDS, 0f, 0f, 1f, 1f)
+        GLES20.glUniform1f(uUseMask, 0f)
+        GLES20.glUniform2f(uView, viewW, viewH)
+    }
+
+    /** Tamanho da saída atual (px): guardado para valer também no programa que for ligado depois. */
+    private fun setView(w: Float, h: Float) {
+        viewW = w
+        viewH = h
+        GLES20.glUniform2f(uView, w, h)
     }
 
     fun release() {
@@ -365,7 +520,11 @@ class GlDrawer {
         }
         if (gProgram != 0) GLES20.glDeleteProgram(gProgram)
         gProgram = 0
-        if (program != 0) GLES20.glDeleteProgram(program)
+        for (pr in arrayOf(progLight, progWarp, progFull)) if (pr != null) GLES20.glDeleteProgram(pr.id)
+        progLight = null
+        progWarp = null
+        progFull = null
+        cur = null
         program = 0
     }
 
@@ -401,24 +560,18 @@ class GlDrawer {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         if (f.layers.isEmpty()) return
 
-        GLES20.glUseProgram(program)
+        viewW = width.toFloat()
+        viewH = height.toFloat()
+        // cada desenho escolhe o programa que precisa; o quadro começa no leve (liga o programa, as unidades das
+        // texturas e o tamanho da saída)
+        val light = progLight ?: return
+        useProg(light, true)
         GLES20.glEnable(GLES20.GL_BLEND)
         // bitmaps do Android são pré-multiplicados
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glEnableVertexAttribArray(aPos)
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, quad)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glUniform1i(uTex, 0)
-        GLES20.glUniform1i(uMask, 1)
-        GLES20.glUniform1i(uWM0, 2)
-        GLES20.glUniform1i(uWM1, 3)
-        GLES20.glUniform1i(uWM2, 4)
-        GLES20.glUniform1i(uDF, 5)
-        GLES20.glUniform1i(uRL, 6)
-        GLES20.glUniform4f(uDS, 0f, 0f, 1f, 1f)
-        GLES20.glUniform1f(uUseMask, 0f)
-
-        GLES20.glUniform2f(uView, width.toFloat(), height.toFloat())
 
         for (l in f.layers) {
             val g = l.group
@@ -476,11 +629,25 @@ class GlDrawer {
     ) {
         // distorção (categoria Distorção): na camada em si e no quadro do grupo; nunca no contorno (borda)
         val wp = l.warp
-        val warpUse = warpOk && warpOn && wp != null && wp.v.size >= 36
+        var warpUse = warpOn && !warpFailed && wp != null && wp.v.size >= 36
+        // efeitos por cima (Aura, Fumaça, desfoques...) e Rig só existem no shader COMPLETO, o mais pesado
+        var fxUse = warpUse && ((wp!!.fx != null && wp.fxCount > 0) || (wp.rig != null && wp.rigV != null))
+        var prog: Prog? = null
+        if (warpUse) {
+            prog = variantWarp(fxUse)
+            if (prog == null && fxUse) {
+                // o completo não compilou neste aparelho: segue só com a distorção
+                fxUse = false
+                prog = variantWarp(false)
+            }
+            if (prog == null) warpUse = false
+        }
+        // camada comum: shader leve (uma fração do custo); distorção: sem fx/Rig; completo: só se precisar
+        useProg(prog ?: progLight ?: return)
         dfTex = 0
         if (warpUse && wp!!.field != null) dfTex = fieldTexture(wp.field)
         // Rig de boneco: o quadro cresce para os braços e pernas poderem passar da caixa original do objeto
-        val rigOn = warpUse && wp!!.rig != null && wp.rigV != null
+        val rigOn = fxUse && wp!!.rig != null && wp.rigV != null
         rigTexId = if (rigOn) rigTexture(wp!!.rig!!) else 0
         val rgrow = if (rigOn) 2f else 1f
         val gX = growX * rgrow
@@ -536,7 +703,7 @@ class GlDrawer {
             }
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             val fxa = wp.fx
-            if (fxa != null && wp.fxCount > 0) {
+            if (fxUse && fxa != null && wp.fxCount > 0) {
                 GLES20.glUniform4fv(uFA, 3, fxa, 0)
                 GLES20.glUniform4fv(uFB, 3, fxa, 12)
                 GLES20.glUniform4fv(uFC, 3, fxa, 24)
@@ -549,6 +716,8 @@ class GlDrawer {
                 GLES20.glUniform1f(uFN, 0f)
             }
             GLES20.glUniform2f(uQuad, l.w * width * gX, l.h * height * gY)
+            // aparelho fraco: os efeitos da GPU leem menos amostras (na exportação é sempre 0 = cheio)
+            GLES20.glUniform1f(uLod, EffectRegistry.effectLod())
             if (rigOn) {
                 val rg = wp.rig!!
                 val parts = RigTemplates.parts(rg.template)
@@ -616,14 +785,6 @@ class GlDrawer {
                 GLES20.glUniform4f(uRG, 0f, 0f, 1f, 1f)
             }
             GLES20.glUniform1f(uWFlip, flip)
-            warpWasOn = true
-        } else if (warpWasOn && warpOk) {
-            GLES20.glUniform4fv(uWA, 3, warpZero, 0)
-            GLES20.glUniform1f(uPN, 0f)
-            GLES20.glUniform1f(uFN, 0f)
-            GLES20.glUniform4f(uRG, 0f, 0f, 1f, 1f)
-            GLES20.glUniform4f(uDS, 0f, 0f, 1f, 1f)
-            warpWasOn = false
         }
         if (maskTex != 0) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
@@ -901,7 +1062,7 @@ class GlDrawer {
         }
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glUniform2f(uView, bw.toFloat(), bh.toFloat())
+        setView(bw.toFloat(), bh.toFloat())
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, a!!.fb)
         GLES20.glViewport(0, 0, bw, bh)
         GLES20.glClearColor(0f, 0f, 0f, 0f)
@@ -956,7 +1117,7 @@ class GlDrawer {
         // (para um grupo de dentro, o destino é o quadro do grupo de fora, com o deslocamento dele)
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, prev[0])
         GLES20.glViewport(0, 0, dstW, dstH)
-        GLES20.glUniform2f(uView, dstW.toFloat(), dstH.toFloat())
+        setView(dstW.toFloat(), dstH.toFloat())
         // a camada do grupo cresce na mesma proporção, em volta do mesmo centro (o giro não muda)
         drawQuad(l, result, width, height, dstOffX, dstOffY, 1f, fullW / baseWpx, fullH / baseHpx)
         GLES20.glUniform1f(uFlip, 0f)
@@ -983,35 +1144,6 @@ class GlDrawer {
         }
         return s
     }
-
-    private fun buildProgram(): Int {
-        val vs = compile(GLES20.GL_VERTEX_SHADER, VERTEX)
-        if (vs == 0) return 0
-        // primeiro com distorção; se o aparelho recusar o shader (compilar ou ligar), cai para a versão sem
-        // distorção: o resto do desenho continua igual
-        for (warp in booleanArrayOf(true, false)) {
-            val fs = compile(GLES20.GL_FRAGMENT_SHADER, (if (warp) "#define MM_WARP\n" else "") + FRAGMENT)
-            if (fs == 0) continue
-            val p = GLES20.glCreateProgram()
-            GLES20.glAttachShader(p, vs)
-            GLES20.glAttachShader(p, fs)
-            GLES20.glLinkProgram(p)
-            GLES20.glDeleteShader(fs)
-            val ok = IntArray(1)
-            GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
-            if (ok[0] != 0) {
-                GLES20.glDeleteShader(vs)
-                warpOk = warp
-                return p
-            }
-            GLES20.glDeleteProgram(p)
-        }
-        GLES20.glDeleteShader(vs)
-        return 0
-    }
-
-    /** O shader com distorção compilou neste aparelho. */
-    private var warpOk = false
 
     private var npotChecked = false
     private var npotOk = false
@@ -1095,19 +1227,22 @@ class GlDrawer {
         val fw = (if (ar >= 1f) long else Math.round(long * ar)).coerceAtLeast(16)
         val fh = (if (ar >= 1f) Math.round(long / ar) else long).coerceAtLeast(16)
 
-        // cheio: descarta o mais antigo (vídeo gera um por quadro)
+        // cheio: descarta o mais antigo (vídeo gera um por quadro). Se tem o MESMO tamanho do que vai ser feito,
+        // o quadro é reaproveitado (o vídeo repete o tamanho a cada quadro): criar/apagar textura e FBO por
+        // quadro é caro em GPU fraca. O conteúdo antigo é apagado logo abaixo (glClear).
+        var reuse: Fbo? = null
         while (rimCache.size >= MAX_RIMS) {
             val it = rimCache.entries.iterator()
             if (!it.hasNext()) break
             val e = it.next()
-            freeFbo(e.value)
+            if (reuse == null && e.value.w == fw && e.value.h == fh) reuse = e.value else freeFbo(e.value)
             it.remove()
         }
         val prevFb = IntArray(1)
         val prevVp = IntArray(4)
         GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, prevFb, 0)
         GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, prevVp, 0)
-        val fbo = makeFbo(fw, fh)
+        val fbo = reuse ?: makeFbo(fw, fh)
         if (fbo == null) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, prevFb[0])
             return null
@@ -1118,7 +1253,9 @@ class GlDrawer {
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
-        GLES20.glUniform2f(uView, fw.toFloat(), fh.toFloat())
+        // o contorno usa sempre o shader leve (e não herda distorção de um desenho anterior)
+        useProg(progLight ?: return null)
+        setView(fw.toFloat(), fh.toFloat())
         GLES20.glUniform4f(uBox, fw / 2f, fh / 2f, fw / 2f, fh / 2f)
         GLES20.glUniform2f(uRot, 1f, 0f)
         GLES20.glUniform4f(uTilt, 1f, 0f, 1f, 0f)
@@ -1143,7 +1280,7 @@ class GlDrawer {
 
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, prevFb[0])
         GLES20.glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3])
-        GLES20.glUniform2f(uView, prevVp[2].toFloat(), prevVp[3].toFloat())
+        setView(prevVp[2].toFloat(), prevVp[3].toFloat())
         rimCache[key] = fbo
         return fbo
     }
@@ -1329,14 +1466,16 @@ class GlDrawer {
                     }
                 }
                 lp = vec2(lp.x + lp.y * uSkew.x, lp.y + lp.x * uSkew.y);
-                vec2 r = vec2(uRot.x * lp.x - uRot.y * lp.y, uRot.y * lp.x + uRot.x * lp.y);
-                float y1 = r.y * uTilt.x;
-                float z1 = r.y * uTilt.y;
-                float x2 = r.x * uTilt.z + z1 * uTilt.w;
-                float z2 = -r.x * uTilt.w + z1 * uTilt.z;
+                // ordem: primeiro o giro 3D (X, depois Y) nos eixos do PRÓPRIO objeto, depois o giro no plano (Z).
+                // Assim, com o Z girado, o objeto inclina em torno do seu próprio eixo e não entorta.
+                float y1 = lp.y * uTilt.x;
+                float z1 = lp.y * uTilt.y;
+                float x2 = lp.x * uTilt.z + z1 * uTilt.w;
+                float z2 = -lp.x * uTilt.w + z1 * uTilt.z;
+                vec2 r = vec2(uRot.x * x2 - uRot.y * y1, uRot.y * x2 + uRot.x * y1);
                 float d = max(uView.x, uView.y);
                 float p = d / max(d - (z2 + uZ), 0.05 * d);
-                vec2 px = uBox.xy + vec2(x2, y1) * p;
+                vec2 px = uBox.xy + r * p;
                 vTex = vec2(aPos.x, mix(aPos.y, 1.0 - aPos.y, uFlip));
                 gl_Position = vec4(px.x / uView.x * 2.0 - 1.0, 1.0 - px.y / uView.y * 2.0, 0.0, 1.0);
             }
@@ -1389,6 +1528,7 @@ class GlDrawer {
             uniform sampler2D uWM2;
             uniform vec2 uQuad;   // tamanho da camada na tela (px)
             uniform float uWFlip; // 1 = textura de quadro fora da tela (nasce de ponta-cabeça)
+            uniform float uLod;   // 0 = qualidade cheia; 1..4 = menos amostras nos efeitos (aparelho fraco / engasgando)
             const float PI = 3.14159265;
             const float TAU = 6.28318531;
             float gMask;
@@ -1498,8 +1638,9 @@ class GlDrawer {
                     float amp = 1.0;
                     float norm = 0.0;
                     float fr = 1.0;
+                    float oct = A.w > 0.5 ? max(1.0, A.w - min(uLod, 2.0)) : A.w;
                     for (int i = 0; i < 4; i++) {
-                        if (float(i) >= A.w) break;
+                        if (float(i) >= oct) break;
                         sum += amp * vec2(gnoise(q * fr, B.xy), gnoise(q * fr + 31.7, B.xy));
                         norm += amp;
                         amp *= 0.5;
@@ -1566,8 +1707,9 @@ class GlDrawer {
                 }
                 // 15 CURVATURA DO FRACTAL: A=(k, quantidade, tamanho, iterações) B=(fase)
                 float kf = TAU / A.z;
+                float iters = A.w > 0.5 ? max(1.0, A.w - min(uLod, 2.0)) : A.w;
                 for (int i = 0; i < 4; i++) {
-                    if (float(i) >= A.w) break;
+                    if (float(i) >= iters) break;
                     float fi = float(i) + 1.0;
                     vec2 o = vec2(sin(P.y * kf * fi + B.x * (1.0 + 0.37 * fi)), cos(P.x * kf * fi + B.x * (1.3 + 0.23 * fi)));
                     P += o * (A.y / fi);
@@ -1639,6 +1781,7 @@ class GlDrawer {
                 return r;
             }
 
+            #ifdef MM_FX
             // ---------- efeitos desenhados por cima da camada (Black Flash, Impacto, Fumaça, Aura, Cortes) ----------
             float fh(float n) { return fract(sin(n * 12.9898 + 78.233) * 43758.5453); }
             float fh2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -1652,6 +1795,7 @@ class GlDrawer {
                 float s = 0.0;
                 float a = 0.5;
                 for (int i = 0; i < 5; i++) {
+                    if (float(i) >= 4.0 - min(uLod, 1.0)) break;
                     s += a * fnoise(p);
                     p = p * 2.03 + vec2(17.1, 9.3);
                     a *= 0.5;
@@ -1792,12 +1936,18 @@ class GlDrawer {
                 float cen = auraSrc(vTex, mi);
                 float acc = cen * 0.6;
                 float wsum = 0.6;
-                float rot = 0.2;
                 float rj = 0.5;
                 // com Rig cada leitura percorre as partes: menos amostras (qualidade menor, bem mais leve)
                 float rigQ = uRG.x > 0.5 ? 1.0 : 0.0;
-                float nI = mix(12.0, 6.0, rigQ);
-                float nJ = mix(8.0, 4.0, rigQ);
+                // Aura SIMPLES: 8 direções x 4 passos = 32 leituras (eram 12 x 8 = 96); modo fraco 6x3 ou 4x3; com Rig, no máximo 6x3
+                float nI = 8.0 - 2.0 * min(uLod, 2.0);
+                float nJ = 4.0 - min(uLod, 1.0);
+                if (rigQ > 0.5) {
+                    nI = min(nI, 6.0);
+                    nJ = min(nJ, 3.0);
+                }
+                // direções giradas por ponto (granulado fino em vez de gomos)
+                float rot = 0.2 + fh2(vTex * 57.0 + vec2(seed, 3.0)) * (6.2832 / nI);
                 for (int i = 0; i < 12; i++) {
                     if (float(i) >= nI) break;
                     for (int j = 0; j < 8; j++) {
@@ -1840,11 +1990,19 @@ class GlDrawer {
                 float k = inten * (1.0 - flick * 0.5 * fh(ft + seed));
                 float best = 0.0;
                 float rigQa = uRG.x > 0.5 ? 1.0 : 0.0;
-                float nA = mix(16.0, 8.0, rigQa);
-                float nS = mix(5.0, 3.0, rigQa);
+                // Aura SIMPLES: 8 direções x 3 passos = 24 leituras (eram 16 x 5 = 80). No aparelho fraco (uLod) 6x2 ou 4x2;
+                // com Rig, no máximo 6x2 (cada leitura monta o boneco). A rotação das direções é sorteada por ponto: em
+                // vez de "gomos" de um polígono de 8 lados, a borda da chama vira granulado fino.
+                float nA = 8.0 - 2.0 * min(uLod, 2.0);
+                float nS = 3.0 - min(uLod, 1.0);
+                if (rigQa > 0.5) {
+                    nA = min(nA, 6.0);
+                    nS = min(nS, 2.0);
+                }
+                float ja = fh2(vTex * 57.0 + vec2(seed, 3.0));
                 for (int i = 0; i < 16; i++) {
                     if (float(i) >= nA) break;
-                    float ang = float(i) * (6.2832 / nA);
+                    float ang = (float(i) + ja) * (6.2832 / nA);
                     vec2 d = vec2(cos(ang), sin(ang));
                     float wob = 0.55 + 0.9 * fnoise(d * 3.0 + vec2(seed, t * 2.0 * (0.3 + rise)));
                     for (int j = 1; j <= 5; j++) {
@@ -1911,33 +2069,74 @@ class GlDrawer {
                 float amt = a.y;
                 vec2 sc = uQuad / min(uQuad.x, uQuad.y);
                 vec2 ct = vec2(a.z, mix(a.w, 1.0 - a.w, uWFlip));
-                vec2 dr = vec2(cos(b.x), mix(sin(b.x), -sin(b.x), uWFlip));
                 vec4 s = vec4(0.0);
                 float ws = 0.0;
                 // um ruído por ponto troca as faixas/anéis dos poucos pontos de leitura por granulado fino
                 float jt = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-                for (int i = 0; i < 32; i++) {
-                    float t = (float(i) + jt) / 32.0;
-                    vec2 p;
-                    float w = 1.0;
-                    if (kind < 6.5) {
-                        float r = sqrt(t);
-                        float ang = float(i) * 2.39996 + jt * 6.2832;
-                        p = uv + vec2(cos(ang), sin(ang)) * r * amt / sc;
-                        w = exp(-r * r * 2.0);
-                    } else if (kind < 7.5) {
-                        p = ct + (uv - ct) * (1.0 - amt * t);
-                    } else if (kind < 8.5) {
-                        float an = (t - 0.5) * amt;
-                        vec2 d = (uv - ct) * sc;
-                        float cs = cos(an);
-                        float sn = sin(an);
-                        p = ct + vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) / sc;
-                    } else {
-                        p = uv + dr * (t - 0.5) * amt / sc;
+                // Qualidade cheia (uLod = 0: exportação, parado, aparelho folgado): sempre 32 leituras, como antes.
+                // Aparelho fraco / engasgando (uLod >= 1): lê menos, conforme a extensão do borrão neste ponto em px
+                // (borrão pequeno precisa de poucas leituras; o granulado fixo por ponto esconde o resto) e conforme o nível.
+                float n = 32.0;
+                if (uLod > 0.5) {
+                    float minSide = min(uQuad.x, uQuad.y);
+                    float span;
+                    if (kind < 6.5) span = amt * minSide * 2.0;
+                    else if (kind < 8.5) span = amt * length((uv - ct) * uQuad);
+                    else span = amt * minSide;
+                    n = clamp(ceil(span * 1.5), 12.0, 32.0);
+                    n = max(ceil(n / (1.0 + 0.4 * (uLod - 1.0))), 8.0);
+                }
+                if (kind < 6.5) {
+                    // gaussiano: espiral de pontos; o giro de cada ponto vem da anterior (sem cos/sen no loop) e o
+                    // peso cai por multiplicação (sem exp no loop)
+                    vec2 dir = vec2(cos(jt * 6.2832), sin(jt * 6.2832));
+                    float w = exp(-2.0 * jt / n);
+                    float wd = exp(-2.0 / n);
+                    for (int i = 0; i < 32; i++) {
+                        if (float(i) >= n) break;
+                        float t = (float(i) + jt) / n;
+                        vec2 p = uv + dir * (sqrt(t) * amt) / sc;
+                        s += fxTap(p) * w;
+                        ws += w;
+                        w *= wd;
+                        dir = vec2(dir.x * -0.737366696 - dir.y * 0.675492676, dir.x * 0.675492676 + dir.y * -0.737366696);
                     }
-                    s += fxTap(p) * w;
-                    ws += w;
+                } else if (kind < 7.5) {
+                    // radial (zoom)
+                    for (int i = 0; i < 32; i++) {
+                        if (float(i) >= n) break;
+                        float t = (float(i) + jt) / n;
+                        s += fxTap(ct + (uv - ct) * (1.0 - amt * t));
+                    }
+                    ws = n;
+                } else if (kind < 8.5) {
+                    // rotacional: o ângulo de cada ponto vem do anterior (um giro fixo por passo)
+                    float a0 = (jt / n - 0.5) * amt;
+                    float da = amt / n;
+                    float cs = cos(a0);
+                    float sn = sin(a0);
+                    float cd = cos(da);
+                    float sd = sin(da);
+                    vec2 d = (uv - ct) * sc;
+                    for (int i = 0; i < 32; i++) {
+                        if (float(i) >= n) break;
+                        s += fxTap(ct + vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs) / sc);
+                        float ncs = cs * cd - sn * sd;
+                        sn = sn * cd + cs * sd;
+                        cs = ncs;
+                    }
+                    ws = n;
+                } else {
+                    // direcional (movimento): passo fixo ao longo da direção
+                    vec2 dr = vec2(cos(b.x), mix(sin(b.x), -sin(b.x), uWFlip));
+                    vec2 stp = dr * amt / (sc * n);
+                    vec2 p = uv + dr * ((jt / n - 0.5) * amt) / sc;
+                    for (int i = 0; i < 32; i++) {
+                        if (float(i) >= n) break;
+                        s += fxTap(p);
+                        p += stp;
+                    }
+                    ws = n;
                 }
                 return s / ws;
             }
@@ -1973,18 +2172,19 @@ class GlDrawer {
                 if (o.a <= 0.001) return o;
                 vec2 sc = uQuad / min(uQuad.x, uQuad.y);
                 bool rg = uRG.x > 0.5;
+                bool red = rg || uLod > 0.5; // aparelho fraco: o mesmo caminho reduzido do Rig (3 x 4 leituras em vez de 5 x 6)
                 float rim = 0.0;
                 float nj = 0.0;
                 for (int j = 0; j < 5; j++) {
                     // no Rig cada leitura monta o boneco inteiro: menos direções e passos (3 x 4) para não pesar
-                    if (rg && (j == 1 || j == 3)) continue;
+                    if (red && (j == 1 || j == 3)) continue;
                     float ang = a.z + (float(j) - 2.0) * 0.5 * a.w;
                     vec2 L = vec2(cos(ang), -sin(ang));
                     float open = 0.0;
                     float nk = 0.0;
                     for (int k = 1; k <= 6; k++) {
-                        if (rg && k > 4) break;
-                        float kk = rg ? float(k) / 4.0 : float(k) / 6.0;
+                        if (red && k > 4) break;
+                        float kk = red ? float(k) / 4.0 : float(k) / 6.0;
                         float d = a.y * kk;
                         float ta;
                         if (rg) {
@@ -2099,12 +2299,18 @@ class GlDrawer {
                 }
                 return acc;
             }
+            #endif // MM_FX
+            #endif // MM_WARP
+            #ifdef MM_FX
+            #define NOT_RIG (uRG.x < 0.5)
+            #else
+            #define NOT_RIG true
             #endif
             void main() {
                 vec2 uv = vTex;
                 float wmask = 1.0;
-                vec2 rigLu = vec2(vTex.x, mix(vTex.y, 1.0 - vTex.y, uWFlip));
                 #ifdef MM_WARP
+                vec2 rigLu = vec2(vTex.x, mix(vTex.y, 1.0 - vTex.y, uWFlip));
                 rigLu = (rigLu - 0.5) * uRG.zw + 0.5; // o quadro do Rig é maior que o objeto
                 if (uWA[0].x > 0.5 || uPN > 0.5 || uDS.y > 0.5) {
                     // distorção (efeitos da categoria Distorção): trabalha no espaço da camada, sem o giro do quadro fora da tela
@@ -2118,10 +2324,10 @@ class GlDrawer {
                     uv = (floor(uv * uFx.z) + 0.5) / uFx.z;
                 }
                 vec4 c = texture2D(uTex, uv);
-                #ifdef MM_WARP
+                #ifdef MM_FX
                 if (uRG.x > 0.5) c = rigSample(rigLu);
                 #endif
-                if (uFx.y > 0.0 && uRG.x < 0.5) {
+                if (uFx.y > 0.0 && NOT_RIG) {
                     float r = uFx.y;
                     vec4 s = c;
                     s += texture2D(uTex, uv + vec2(r, 0.0));
@@ -2135,41 +2341,11 @@ class GlDrawer {
                     c = s / 9.0;
                 }
                 c *= wmask;
-                #ifdef MM_WARP
+                #ifdef MM_FX
                 if (uFN > 0.5 && uRG.x < 0.5) {
                     for (int bi = 0; bi < 3; bi++) {
                         if (float(bi) >= uFN) break;
                         if (uFA[bi].x > 5.5 && uFA[bi].x < 9.5) c = fxBlur(c, uv, uFA[bi], uFB[bi]);
-                    }
-                }
-                #endif
-                #ifdef MM_WARP
-                if (gFix > 0.5 && uFx.z < 0.5 && uRG.x < 0.5) {
-                    // "maquiagem": onde a onda deixou um buraco (a imagem original tinha cor ali, a deformada não),
-                    // pinta com o tom médio da vizinhança original (pele, cabelo...), sem deixar ponto nem corte
-                    vec4 o = texture2D(uTex, vTex);
-                    float miss = o.a - c.a;
-                    // só perto da emenda do desenho da área: o resto é deformação de verdade e não pode ser preenchido
-                    vec2 fuz = vec2(vTex.x, mix(vTex.y, 1.0 - vTex.y, uWFlip));
-                    int fi = int(gFixIdx + 0.5);
-                    float mn = areaAt(fi, fuz);
-                    float mx = mn;
-                    for (int i = 0; i < 8; i++) {
-                        float ang = float(i) * 0.7854;
-                        float mv = areaAt(fi, fuz + vec2(cos(ang), sin(ang)) * 0.03);
-                        mn = min(mn, mv);
-                        mx = max(mx, mv);
-                    }
-                    if (miss > 0.01 && mx - mn > 0.2) {
-                        vec4 acc = o * 2.0;
-                        for (int i = 0; i < 8; i++) {
-                            float ang = float(i) * 0.7854;
-                            vec2 d = vec2(cos(ang), sin(ang)) * 0.02;
-                            acc += texture2D(uTex, vTex + d);
-                            acc += texture2D(uTex, vTex + d * 2.5);
-                        }
-                        vec3 tone = acc.rgb / max(acc.a, 0.001);
-                        c += vec4(tone * miss, miss);
                     }
                 }
                 #endif
@@ -2204,7 +2380,7 @@ class GlDrawer {
                 float v = 1.0 - uFx.w * smoothstep(0.35, 0.95, length(vTex - 0.5) * 1.414);
                 rgb = clamp(rgb * v, 0.0, 1.0);
                 vec4 oc = vec4(rgb * a, a);
-                #ifdef MM_WARP
+                #ifdef MM_FX
                 if (uFN > 0.5) { gUV = uv; gRL = rigLu; oc = fxStack(oc); }
                 #endif
                 gl_FragColor = oc * uAlpha;

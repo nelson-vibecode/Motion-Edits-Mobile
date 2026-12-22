@@ -18,7 +18,11 @@ android {
         minSdk 24
         targetSdk 34
         versionCode buildNumber
-        versionName '1.0'
+        versionName '2.1'
+        // ARM (celulares) + x86_64 (emuladores e PCs). Fica de fora só o x86 de 32 bits: compila 3 vezes em vez de 4.
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+        }
     }
 
     signingConfigs {

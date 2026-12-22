@@ -189,7 +189,8 @@ class ProjectActivity : AppCompatActivity() {
         EffectRegistry.maskEditing = true
         val snapOf = { l: ShapeLayer ->
             val s = hub.get(l)
-            if (l.kind != LayerKind.SHAPE && s?.bitmap == null) null
+            if (l.isNull) null
+            else if (l.kind != LayerKind.SHAPE && s?.bitmap == null) null
             else l.toSnap(s, hub.fillBitmap(l))
         }
         // o objeto desenhado como ele é, mas sem rotação/inclinação/curva e sem efeitos de cópia
@@ -352,7 +353,8 @@ class ProjectActivity : AppCompatActivity() {
             if (!playing || _binding == null) return
             if (lastFrameNanos != 0L) {
                 quality.onFrame((frameTimeNanos - lastFrameNanos) / 1_000_000f, SystemClock.uptimeMillis())
-                EffectRegistry.qualityLevel = quality.level()
+                // aparelho fraco: os efeitos já começam num nível mais alto (sem esperar o controle perceber o engasgo)
+                EffectRegistry.qualityLevel = maxOf(quality.level(), com.edition.mynative.movemotion.engine.DeviceTier.baseLevel)
                 binding.player.setRenderScale(
                     if (com.edition.mynative.movemotion.engine.FxSettings.adaptiveRes) quality.renderScale() else 1f
                 )
@@ -447,6 +449,7 @@ class ProjectActivity : AppCompatActivity() {
             onPickAudio = { pickAudio.launch(arrayOf("audio/*")) },
             onAddText = { promptText(null) },
             onAddRig = { t -> addRigElement(t) },
+            onAddNull = { addNullObject() },
             onOpenChanged = { updateBack() }
         )
         onBackPressedDispatcher.addCallback(this, backCallback)
@@ -525,6 +528,7 @@ class ProjectActivity : AppCompatActivity() {
         binding.btnShapeBack.setOnClickListener { select(null) }
         binding.btnShapeDelete.setOnClickListener { deleteSelected() }
         binding.btnShapeMore.setOnClickListener { showMore(it) }
+        binding.btnShapeLink.setOnClickListener { showLinkMenu(it) }
 
         binding.edtShapeName.setOnEditorActionListener { v, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -1729,6 +1733,8 @@ class ProjectActivity : AppCompatActivity() {
         return src.map { s ->
             val c = s.copy(idMap.getValue(s.id))
             c.start = (s.start + shift).coerceAtLeast(0f)
+            // "Mover com": se o pai também foi copiado, a cópia segue a cópia do pai
+            s.parentId?.let { pid -> idMap[pid]?.let { c.parentId = it } }
             val g = s.groupId
             when {
                 g != null && idMap.containsKey(g) -> c.groupId = idMap[g]
@@ -2641,6 +2647,28 @@ class ProjectActivity : AppCompatActivity() {
         }
     }
 
+    /** Objeto Nulo: não desenha nada; fica cinza na timeline e serve de pai ("Mover com") para outros objetos e grupos. */
+    private fun addNullObject() {
+        val ratio = project.width.toFloat() / project.height.coerceAtLeast(1)
+        val w = 0.14f
+        val h = w * ratio
+        val n = layers.count { it.isNull } + 1
+        val layer = ShapeLayer(
+            id = UUID.randomUUID().toString(),
+            type = ShapeType.ROUNDED,
+            name = "Nulo $n",
+            x = (1f - w) / 2f,
+            y = (1f - h) / 2f,
+            w = w,
+            h = h,
+            color = 0xFF9AA0A6.toInt(),
+            start = time,
+            duration = project.layerSeconds.toFloat().coerceAtLeast(1f)
+        )
+        layer.isNull = true
+        addLayer(layer)
+    }
+
     /** Liga as alças do boneco no preview quando o painel de efeitos está aberto num efeito de Rig já montado. */
     private fun updateRigOverlay() {
         if (!::effectsPanel.isInitialized) return
@@ -2658,6 +2686,7 @@ class ProjectActivity : AppCompatActivity() {
         // a agulha pode passar do fim do último clipe (espaço livre); só não fica abaixo de 0
         time = t.coerceIn(0f, total + FREE_SPACE_SECONDS)
         for (l in layers) l.applyTime(time)
+        LayerLinks.update(layers, compAspect())
         if (::effectsPanel.isInitialized) effectsPanel.refreshTime()
         requestVideoFrames()
         binding.ruler.duration = total
@@ -2713,9 +2742,12 @@ class ProjectActivity : AppCompatActivity() {
 
     /** Envia ao player EGL as camadas visíveis agora (de baixo para cima). */
     private fun pushFrame() {
+        // "Mover com": o pai pode ter sido mexido (painel, arrasto na tela) sem a agulha andar
+        LayerLinks.update(layers, compAspect())
         val snapOf = { l: ShapeLayer ->
             val src = hub.get(l)
-            if (l.kind != LayerKind.SHAPE && src?.bitmap == null) null
+            if (l.isNull) null
+            else if (l.kind != LayerKind.SHAPE && src?.bitmap == null) null
             else l.toSnap(src, hub.fillBitmap(l))
         }
         val eg = editingGroup
@@ -2807,6 +2839,7 @@ class ProjectActivity : AppCompatActivity() {
             // setas nas pontas (só no selecionado) e segurar-e-arrastar para mover
             val bar = item.txtClipName
             if (layer.kind == LayerKind.GROUP) bar.background?.mutate()?.setTint(0xFFEF6C5C.toInt())
+            if (layer.isNull) bar.background?.mutate()?.setTint(0xFF8A8F9C.toInt())
             bar.showHandles = layer.id == selected?.id && multi.isEmpty() && layer.kind != LayerKind.GROUP
             bar.onTrim = { left, dx -> trimByHandle(layer, bar, left, dx) }
             bar.onTrimEnd = { afterTimelineEdit() }
@@ -2982,17 +3015,96 @@ class ProjectActivity : AppCompatActivity() {
         }
         updateGroupBar()
         updateSplitTools()
+        updateLinkButton()
+    }
+
+    /** O botão do topo ganha uma bolinha verde quando o objeto está ligado a um pai. */
+    private fun updateLinkButton() {
+        if (_binding == null) return
+        val linked = selected?.parentId != null
+        binding.btnShapeLink.setImageResource(if (linked) R.drawable.ic_link_parent_on else R.drawable.ic_link_parent)
+    }
+
+    /** "Mover com": lista das camadas que podem ser pai do objeto selecionado (ou Nenhum). */
+    private fun showLinkMenu(anchor: View) {
+        val layer = selected ?: return
+        val d = resources.displayMetrics.density
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFF23253A.toInt())
+                cornerRadius = 10f * d
+            }
+        }
+        val popup = android.widget.PopupWindow(box, (250 * d).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT, true)
+        popup.elevation = 8f * d
+        fun row(label: String, current: Boolean, icon: android.graphics.drawable.Drawable, onPick: () -> Unit) {
+            val r = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding((16 * d).toInt(), 0, (16 * d).toInt(), 0)
+                setBackgroundColor(if (current) 0xFF34364F.toInt() else 0x00000000)
+                setOnClickListener {
+                    popup.dismiss()
+                    onPick()
+                }
+            }
+            val ic = android.widget.ImageView(this).apply {
+                setImageDrawable(icon)
+                layoutParams = android.widget.LinearLayout.LayoutParams((28 * d).toInt(), (28 * d).toInt())
+            }
+            val tv = TextView(this).apply {
+                text = label
+                setTextColor(0xFFFFFFFF.toInt())
+                textSize = 16f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding((16 * d).toInt(), 0, 0, 0)
+            }
+            r.addView(ic)
+            r.addView(tv)
+            box.addView(r, ViewGroup.LayoutParams.MATCH_PARENT, (48 * d).toInt())
+        }
+        row(getString(R.string.link_none), layer.parentId == null, ContextCompat.getDrawable(this, R.drawable.ic_link_none)!!) {
+            LayerLinks.detach(layer)
+            afterLinkChange()
+        }
+        // de cima para baixo, como na timeline
+        for (p in LayerLinks.candidates(layer, layers).asReversed()) {
+            val swatch = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(if (p.kind == LayerKind.SHAPE || p.kind == LayerKind.TEXT) p.color else kindColor(p.kind))
+            }
+            row(p.name, layer.parentId == p.id, swatch) {
+                LayerLinks.attach(layer, p, layers)
+                afterLinkChange()
+            }
+        }
+        val loc = IntArray(2)
+        binding.shapeBar.getLocationOnScreen(loc)
+        popup.showAtLocation(binding.root, android.view.Gravity.TOP or android.view.Gravity.END, 0, loc[1] + binding.shapeBar.height)
+    }
+
+    private fun afterLinkChange() {
+        updateLinkButton()
+        setTime(time)
+        binding.composition.invalidate()
+        commit()
     }
 
     private fun deleteSelected() {
         val layer = selected ?: return
+        val gone = HashSet<String>()
+        gone.add(layer.id)
         if (layer.kind == LayerKind.GROUP) {
             descendants(layer).forEach { m ->
+                gone.add(m.id)
                 hub.drop(m.id)
                 layers.remove(m)
             }
         }
         layers.remove(layer)
+        LayerLinks.orphan(layers, gone)
         hub.drop(layer.id)
         select(null)
         binding.composition.layers = scopeLayers()

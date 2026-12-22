@@ -178,9 +178,10 @@ class RotationGizmoView @JvmOverloads constructor(
         val h = r * 0.2f
         val save = canvas.save()
         canvas.translate(cx, cy)
+        // mesma ordem do desenho: o giro X/Y no eixo do objeto primeiro, depois o Z no plano
+        canvas.rotate(curZ)
         canvas.scale(cos(Math.toRadians(curY.toDouble())).toFloat(),
             cos(Math.toRadians(curX.toDouble())).toFloat())
-        canvas.rotate(curZ)
         fill.color = 0x33FFFFFF
         canvas.drawRect(-h, -h, h, h, fill)
         // marca no topo: mostra para onde a camada está virada

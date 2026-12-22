@@ -34,6 +34,8 @@ class AddPanel(
     private val onAddText: () -> Unit,
     /** Elemento Rig escolhido na aba Objeto/Elemento (0 = humano R15, 1 = stickman). */
     private val onAddRig: (Int) -> Unit,
+    /** Objeto Nulo (sem desenho, serve de pai para outros objetos). */
+    private val onAddNull: () -> Unit,
     private val onOpenChanged: (Boolean) -> Unit
 ) {
 
@@ -122,7 +124,7 @@ class AddPanel(
         val box = b.objectList
         box.removeAllViews()
         fun dp(v: Int) = (v * density).toInt()
-        fun card(title: String, sub: String, template: Int) {
+        fun card(title: String, sub: String, onTap: () -> Unit) {
             val c = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(14), dp(10), dp(14), dp(10))
@@ -130,7 +132,7 @@ class AddPanel(
                     cornerRadius = dp(12).toFloat()
                     setColor(android.graphics.Color.parseColor("#2A1F3D"))
                 }
-                setOnClickListener { onAddRig(template) }
+                setOnClickListener { onTap() }
             }
             c.addView(TextView(activity).apply {
                 text = title
@@ -145,8 +147,9 @@ class AddPanel(
             })
             box.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
         }
-        card("Rig humano (R15)", "Boneco articulado de 15 partes, estilo Roblox. Selecione a figura inteira e toque aqui.", 0)
-        card("Rig stickman", "Boneco simples de 10 partes. Selecione a figura inteira e toque aqui.", 1)
+        card("Nulo", "Objeto invisível (cinza na timeline). Use \"Mover com\" nos outros objetos e grupos para ligar todos a ele.") { onAddNull() }
+        card("Rig humano (R15)", "Boneco articulado de 15 partes, estilo Roblox. Selecione a figura inteira e toque aqui.") { onAddRig(0) }
+        card("Rig stickman", "Boneco simples de 10 partes. Selecione a figura inteira e toque aqui.") { onAddRig(1) }
     }
 
     fun open() {
@@ -195,7 +198,7 @@ class AddPanel(
     }
 
     private fun render() {
-        b.objectList.visibility = if (current == Tab.OBJECT) View.VISIBLE else View.GONE
+        b.objectScroll.visibility = if (current == Tab.OBJECT) View.VISIBLE else View.GONE
         if (current == Tab.OBJECT) {
             b.shapeGrid.visibility = View.GONE
             b.permissionGroup.visibility = View.GONE

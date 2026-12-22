@@ -16,13 +16,15 @@ object FxSettings {
 
     private const val KEY_ADAPT = "adaptive_res"
 
-    /** No play, se o aparelho engasgar, o preview desenha com menos pixels e volta ao normal ao pausar. */
+    /** Escolha explícita do usuário; null = nunca escolheu (aparelho fraco liga sozinho, os demais ficam desligados). */
     @Volatile
-    var adaptiveRes: Boolean = false
-        private set
+    private var adaptiveChoice: Boolean? = null
+
+    /** No play, se o aparelho engasgar, o preview desenha com menos pixels e volta ao normal ao pausar. */
+    val adaptiveRes: Boolean get() = adaptiveChoice ?: (DeviceTier.baseLevel >= 2)
 
     fun saveAdaptive(ctx: Context, on: Boolean) {
-        adaptiveRes = on
+        adaptiveChoice = on
         try {
             ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().putBoolean(KEY_ADAPT, on).apply()
@@ -34,16 +36,19 @@ object FxSettings {
     private var loaded = false
 
     fun load(ctx: Context) {
+        // classifica o aparelho (fraco/médio/forte) uma vez: define o nível-base de qualidade dos efeitos
+        DeviceTier.init(ctx)
         if (loaded) return
         threads = try {
             ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY, 0)
         } catch (_: Exception) {
             0
         }.coerceIn(0, 8)
-        adaptiveRes = try {
-            ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ADAPT, false)
+        adaptiveChoice = try {
+            val sp = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (sp.contains(KEY_ADAPT)) sp.getBoolean(KEY_ADAPT, false) else null
         } catch (_: Exception) {
-            false
+            null
         }
         loaded = true
     }

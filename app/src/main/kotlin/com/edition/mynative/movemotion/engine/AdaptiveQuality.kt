@@ -31,7 +31,7 @@ class AdaptiveQuality(refreshRateHz: Float) {
     }
 
     /** Lado maior (px) a usar nos quadros de vídeo, nunca acima de [userMax]. */
-    fun side(userMax: Int): Int = minOf(SIDES[level], userMax)
+    fun side(userMax: Int): Int = minOf(SIDES[level], userMax, DeviceTier.previewSideCap())
 
     fun level(): Int = level
 
