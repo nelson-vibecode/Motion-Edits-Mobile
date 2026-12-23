@@ -1481,7 +1481,8 @@ class GlDrawer {
             }
         """
 
-        const val FRAGMENT = """
+        private val FRAGMENT = buildString {
+            append("""
             #ifdef GL_FRAGMENT_PRECISION_HIGH
             precision highp float;
             #else
@@ -1699,7 +1700,8 @@ class GlDrawer {
                     vec2 loc = fract(Q) - 0.5;
                     float h = hash22(cell + B.x * 7.0).x * 2.0 - 1.0;
                     loc = rot2(loc, A.z * mix(1.0, h, A.w));
-                    return (cell + 0.5 + loc) * A.y;
+""")
+            append("""                    return (cell + 0.5 + loc) * A.y;
                 } else if (k < 13.5) {
                     // 13 MUDAR A PEÇA: A=(k, largura, altura, deslocamento) B=(semente, densidade, passo, direção) C=(aleatoriedade da direção)
                     vec2 cell = floor(P / vec2(A.y, A.z));
@@ -1923,7 +1925,8 @@ class GlDrawer {
                 vec2 w1 = vec2(ffbm(p * 1.3 + vec2(0.0, t * 0.15)), ffbm(p * 1.3 + vec2(5.2, 1.3) - t * 0.1));
                 float nz = ffbm(p + turb * 2.0 * (w1 - 0.5));
                 float edge = mix(0.8, 0.25, cover);
-                float dens = smoothstep(edge, edge + soft * 0.4 + 0.03, nz);
+""")
+            append("""                float dens = smoothstep(edge, edge + soft * 0.4 + 0.03, nz);
                 float g = bias >= 0.0 ? mix(1.0, fu.y, bias) : mix(1.0, 1.0 - fu.y, -bias);
                 dens *= g;
                 float al = clamp(dens * opac, 0.0, 1.0);
@@ -2136,7 +2139,8 @@ class GlDrawer {
                     }
                 } else if (kind < 7.5) {
                     // radial (zoom)
-                    for (int i = 0; i < 32; i++) {
+""")
+            append("""                    for (int i = 0; i < 32; i++) {
                         if (float(i) >= n) break;
                         float t = (float(i) + jt) / n;
                         s += fxTap(ct + (uv - ct) * (1.0 - amt * t));
@@ -2371,7 +2375,8 @@ class GlDrawer {
                 vec2 p = (fu - 0.5) * sc;
                 float cs = cos(a.z);
                 float sn = sin(a.z);
-                p = vec2(cs * p.x + sn * p.y, -sn * p.x + cs * p.y) / max(a.y, 0.002);
+""")
+            append("""                p = vec2(cs * p.x + sn * p.y, -sn * p.x + cs * p.y) / max(a.y, 0.002);
                 vec2 cell = fract(p) - 0.5;
                 float radius = sqrt(clamp(1.0 - l, 0.0, 1.0)) * 0.72;
                 float dd = length(cell);
@@ -2590,7 +2595,8 @@ class GlDrawer {
             // Fundo de ação (26): a=(26, desenho, quantidade, giro) b=(intensidade, cx, cy, escala) c=(cor, outra cor)
             vec4 fxActionBG(vec4 o, vec2 uv, vec4 a, vec4 b, vec4 c) {
                 if (o.a >= 0.999) return o;
-                vec2 sc = uQuad / min(uQuad.x, uQuad.y);
+""")
+            append("""                vec2 sc = uQuad / min(uQuad.x, uQuad.y);
                 vec2 p = mPos();
                 vec2 r = p - (vec2(b.y, b.z) - 0.5) * sc;
                 float rl = length(r);
@@ -2819,7 +2825,8 @@ class GlDrawer {
                             vec2 p = m0 + d * (float(k) / 3.0);
                             if (p.x >= 0.0 && p.x <= 1.0 && p.y >= 0.0 && p.y <= 1.0) {
                                 best = max(best, texture2D(uMask, p).a);
-                            }
+""")
+            append("""                            }
                         }
                     }
                     c = vec4(uRimCol * best, best);
@@ -2844,6 +2851,7 @@ class GlDrawer {
                 #endif
                 gl_FragColor = oc * uAlpha;
             }
-        """
+        """)
+        }
     }
 }
