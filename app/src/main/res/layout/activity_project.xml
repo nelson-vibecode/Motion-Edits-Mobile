@@ -150,10 +150,21 @@
             android:textSize="17sp" />
 
         <ImageButton
+            android:id="@+id/btnShapeLink"
+            android:layout_width="37dp"
+            android:layout_height="37dp"
+            android:layout_marginStart="6dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/link_parent"
+            android:padding="5dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_link_parent" />
+
+        <ImageButton
             android:id="@+id/btnShapeDelete"
             android:layout_width="37dp"
             android:layout_height="37dp"
-            android:layout_marginStart="10dp"
+            android:layout_marginStart="3dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/menu_delete"
             android:padding="8dp"

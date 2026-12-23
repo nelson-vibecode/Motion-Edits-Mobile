@@ -99,6 +99,8 @@
     <string name="tool_stretch_right">Esticar o fim até a agulha</string>
     <string name="stretch_left_out">Coloque a agulha antes do começo do clipe</string>
     <string name="stretch_right_out">Coloque a agulha depois do fim do clipe</string>
+    <string name="link_parent">Mover com (ligar a outro objeto)</string>
+    <string name="link_none">Nenhum</string>
     <string name="tool_mute">Volume</string>
     <string name="volume_title">Volume do clipe</string>
     <string name="volume_mute">Silenciar</string>

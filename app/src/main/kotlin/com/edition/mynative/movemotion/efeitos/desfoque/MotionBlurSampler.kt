@@ -140,7 +140,8 @@ object MotionBlurSampler {
             if (motion < MIN_MOTION_PX) return null
 
             // uma cópia a cada ~4 px no preview e a cada ~2,5 px na exportação (mais suave)
-            val pxPerSample = if (exporting) 2.5f else 4f
+            // aparelho fraco / engasgando: uma cópia a cada mais px (cada cópia é um desenho inteiro da camada)
+            val pxPerSample = if (exporting) 2.5f else 4f + EffectRegistry.qualityLevel.coerceIn(0, 4)
             val n = min(cap(l, exporting), ceil(motion / pxPerSample).toInt() + 1).coerceAtLeast(2)
             val pre = ArrayList<LayerSnap>(n - 1)
             for (k in 0 until n - 1) {

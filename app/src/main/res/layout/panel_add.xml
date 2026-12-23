@@ -174,13 +174,20 @@
             </LinearLayout>
 
             <!-- Objetos / elementos (preenchido em código) -->
-            <LinearLayout
-                android:id="@+id/objectList"
+            <ScrollView
+                android:id="@+id/objectScroll"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:orientation="vertical"
-                android:padding="10dp"
-                android:visibility="gone" />
+                android:fillViewport="true"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/objectList"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="10dp" />
+            </ScrollView>
 
             <!-- Mensagem das demais abas / mídia liberada -->
             <TextView

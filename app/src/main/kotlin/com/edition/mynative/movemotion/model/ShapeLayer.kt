@@ -161,6 +161,26 @@ class ShapeLayer(
     /** Se esta camada faz parte de um grupo: id da camada GROUP. Membros desenham dentro do grupo. */
     var groupId: String? = null
 
+    /** Objeto Nulo: aparece na timeline e no preview (só uma marca), mas não desenha nada. Serve de pai ("Mover com"). */
+    var isNull: Boolean = false
+
+    /** "Mover com": id da camada pai. Este objeto acompanha o que o pai faz (ver [LayerLinks]). */
+    var parentId: String? = null
+
+    /** Pose do pai (centro X, centro Y, largura, altura, rotação) no instante da ligação. */
+    val linkRef = FloatArray(5)
+
+    /** Efeito da ligação neste quadro: deslocamento do centro (x, y), escala (x, y) e rotação extra. */
+    @Transient val link = floatArrayOf(0f, 0f, 1f, 1f, 0f)
+
+    fun resetLink() {
+        link[0] = 0f
+        link[1] = 0f
+        link[2] = 1f
+        link[3] = 1f
+        link[4] = 0f
+    }
+
     /**
      * Curvar com Pivot Tail: [bend] é o ângulo total da dobra (graus) ao longo do lado maior da camada;
      * a cauda fica presa no ponto ([pivotX], [pivotY]) — frações 0..1 da caixa da camada — e não sai do lugar.
@@ -231,7 +251,8 @@ class ShapeLayer(
     fun applyTime(time: Float) {
         fxTime = time
         if (!hasKeys) return
-        val rel = time - start
+        // "Movimento em quadros": o movimento (keyframes) anda em degraus; os efeitos continuam lisos
+        val rel = (if (effects.isEmpty()) time else EffectRegistry.steppedTime(effects, time, start)) - start
         var cx = x + w / 2f
         var cy = y + h / 2f
         sample(keys(Track.SCALE), rel) { p, q, f ->
@@ -475,6 +496,9 @@ class ShapeLayer(
         it.pivot2Y = pivot2Y
         // quem é membro de um grupo continua sendo (exportar, dividir e duplicar não podem soltá-lo)
         it.groupId = groupId
+        it.parentId = parentId
+        it.isNull = isNull
+        linkRef.copyInto(it.linkRef)
         effects.forEach { e -> it.effects.add(e.copy()) }
     }
 
@@ -510,6 +534,14 @@ class ShapeLayer(
             EffectRegistry.opacityOf(effects, fxTime, start, op)
             EffectRegistry.offset(effects, fxTime, start, off)
             EffectRegistry.scaleOf(effects, fxTime, start, sc)
+        }
+        // "Mover com": o que o pai manda soma ao desvio, à escala e à rotação do desenho
+        if (parentId != null) {
+            off[0] += link[0]
+            off[1] += link[1]
+            sc[0] *= link[2]
+            sc[1] *= link[3]
+            fxRot += link[4]
         }
         val origA = if (original) EffectRegistry.originalOpacityOf(this.effects, fxTime, start) else 1f
         val warp = if (effects.isNotEmpty()) EffectRegistry.warpsOf(effects, fxTime, start) else null

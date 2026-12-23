@@ -272,6 +272,7 @@ object Mp4Exporter {
                     // em setTime. buildSnaps só chama [snap] para camadas de objeto; o grupo é montado
                     // direto a partir dos próprios valores, então sem isto ele ficava parado no vídeo.
                     for (l in layers) l.applyTime(t)
+                    LayerLinks.update(layers, p.width.toFloat() / p.height.coerceAtLeast(1))
                     // fim exclusivo: dois clipes colados nunca aparecem juntos no mesmo quadro
                     val snaps = buildSnaps(
                         layers,
@@ -287,7 +288,7 @@ object Mp4Exporter {
                                     if (src.bitmap == null) ok = false
                                 }
                             }
-                            if (ok) l.toSnap(src, fillBitmaps[l.id]) else null
+                            if (ok && !l.isNull) l.toSnap(src, fillBitmaps[l.id]) else null
                         }
                     )
                     drawer.draw(FrameSnap(p.background, snaps), outW, outH)

@@ -123,6 +123,11 @@ object ProjectStore {
                 put("type", l.type.name)
                 put("kind", l.kind.name)
                 l.groupId?.let { put("groupId", it) }
+                if (l.isNull) put("nulo", true)
+                l.parentId?.let { pid ->
+                    put("parentId", pid)
+                    put("linkRef", JSONArray().apply { l.linkRef.forEach { v -> put(v.toDouble()) } })
+                }
                 put("maskMode", l.maskMode)
                 if (l.kind == LayerKind.GROUP) {
                     put("bx", l.baseX.toDouble())
@@ -342,6 +347,11 @@ object ProjectStore {
                     }
                     layer.hidden = o.optBoolean("hidden", false)
                     layer.groupId = o.optString("groupId", "").ifEmpty { null }
+                    layer.parentId = o.optString("parentId", "").ifEmpty { null }
+                    layer.isNull = o.optBoolean("nulo", false)
+                    o.optJSONArray("linkRef")?.let { a ->
+                        for (i in 0 until minOf(5, a.length())) layer.linkRef[i] = a.optDouble(i, 0.0).toFloat()
+                    }
                     layer.maskMode = o.optInt("maskMode", 0)
                     layer.baseX = o.optDouble("bx", 0.0).toFloat()
                     layer.baseY = o.optDouble("by", 0.0).toFloat()

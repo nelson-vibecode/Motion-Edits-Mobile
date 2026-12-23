@@ -88,9 +88,9 @@ class InfoActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         })
         val version = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "2.1"
         } catch (e: Exception) {
-            "1.0"
+            "2.1"
         }
         card.addView(TextView(this).apply {
             text = "Versão $version"
@@ -165,7 +165,7 @@ class InfoActivity : AppCompatActivity() {
         card.addView(View(this).apply { setBackgroundColor(Color.parseColor("#3B1766")) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
         card.addView(TextView(this).apply {
-            text = "O que mudou na 1.0"
+            text = "O que mudou na 2.1"
             setTextColor(Color.WHITE)
             textSize = 17f
             typeface = Typeface.DEFAULT_BOLD
@@ -177,11 +177,13 @@ class InfoActivity : AppCompatActivity() {
             textSize = 12f
             setPadding(dp(2), 0, dp(2), dp(8))
         })
-        section(card, "   Efeitos novos",
-            "• Deslocamento aleatório\n" +
-                "• 15 efeitos de distorção (onda, ondulação circular, redemoinho, beliscar/inchar, espremer, pixelizar, " +
-                "turbulento, espelho, caleidoscópio, coordenadas polares, blocos e fractal)\n" +
-                "• Esticar ponto e Dissolver, na categoria Outros", sub = true)
+        section(card, "   Efeitos (39 em 7 categorias)",
+            "• Movimentar/transformar (4): Deslocamento aleatório, Assistência de Escala, Transformação Raster e Oscilar\n" +
+                "• Distorção/empenamento (15): onda, ondulação circular, redemoinho, pinçar/saliências, pitada, apertar, " +
+                "pixelate, turbulento, espelhar, caleidoscópio, coordenadas polares, azulejos, mudar/girar a peça e fractal\n" +
+                "• Desfoque (5): movimento, gaussiano, radial, rotacional e direcional\n" +
+                "• Cor e luz (5), Opacidade (2) e Desenho e Borda (1): brilho de borda\n" +
+                "• Outros (7): Black Flash, Impacto, Fumaça, Aura amaldiçoada, Cortes, Dissolver e Esticar ponto", sub = true)
         section(card, "   Dissolver e Esticar ponto",
             "• Dissolver: deforme qualquer parte da imagem com o dedo (empurrar, encolher, inchar, girar e restaurar) " +
                 "e anime a Quantidade com keyframes\n" +
@@ -190,17 +192,28 @@ class InfoActivity : AppCompatActivity() {
             "• Desenhe onde uma distorção age (laço, caneta Bézier, pincel, varinha, balde e borracha)\n" +
                 "• Ímã que gruda no contorno do desenho\n" +
                 "• Disfarce automático dos buracos que a onda abre", sub = true)
-        section(card, "   Desempenho e configurações",
-            "• Motor de efeitos em C++ com várias threads (escolha o número nas configurações)\n" +
-                "• Preview mais leve ao dar play\n" +
-                "• Redução automática de pixels, opcional", sub = true)
+        section(card, "   Desempenho em aparelho fraco",
+            "• O desenho agora usa três shaders: leve (camadas e vídeos sem efeito), com distorção e completo " +
+                "(Aura, Fumaça, Rig). Cada camada paga só o que usa\n" +
+                "• O app reconhece a GPU do aparelho e começa os efeitos num nível mais econômico quando ela é fraca\n" +
+                "• Resolução adaptativa liga sozinha em aparelho fraco (dá para mudar nas configurações)\n" +
+                "• Aura amaldiçoada bem mais leve (de 80–96 para 24–32 leituras por ponto)\n" +
+                "• Desfoques sem contas pesadas por amostra; borda de vídeo e área desenhada mais rápidas\n" +
+                "• Parado e na exportação os efeitos sempre usam a qualidade cheia", sub = true)
         section(card, "   Editor",
             "• Curvar (Pivot Tail) na rotação\n" +
                 "• Copiar e colar curva, e relógio para acertar o tempo dos trechos\n" +
                 "• Beat Maker e marcas na timeline\n" +
-                "• Efeitos também em grupos", sub = true)
+                "• Agulha fora do clipe: esticar o começo ou o fim até ela, ou mover o clipe até a agulha\n" +
+                "• Grupos dentro de grupos (até 6 níveis)\n" +
+                "• Cor, preenchimento e borda também em imagens e vídeos\n" +
+                "• Efeitos também em grupos\n" +
+                "• Atualização pelo próprio app (Sobre > Verificar atualização)", sub = true)
         section(card, "   Correções",
-            "• Zoom estranho ao pausar abaixo de 480p (bug dos grupos)\n" +
+            "• Tela Sobre abrindo preta\n" +
+                "• Movimento do grupo ficava parado no vídeo exportado\n" +
+                "• Preview ficando pequeno ao voltar do segundo plano\n" +
+                "• Zoom estranho ao pausar abaixo de 480p (bug dos grupos)\n" +
                 "• Distorções funcionando em grupos\n" +
                 "• Página das categorias de efeitos com rolagem", sub = true)
         section(card, "Em breve",
@@ -226,6 +239,9 @@ class InfoActivity : AppCompatActivity() {
                 "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.\n\n" +
                 "O app também usa componentes de código aberto sob a licença Apache 2.0: AndroidX, " +
                 "Material Components e Kotlin.", last = true)
+
+        // a tela é montada toda por código: sem isto a janela fica vazia (preta)
+        setContentView(root)
     }
 
     private fun checkUpdate(btn: android.widget.Button, status: TextView) {

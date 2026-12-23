@@ -1,0 +1,109 @@
+MOVEMOTION — CHANGELOG
+======================
+
+Versão 2.1 — 22/12/2026
+-----------------------
+
+NOVIDADES
+
+Efeitos (39, em 7 categorias, com tela própria de Efeitos)
+  - Movimentar/transformar (4): Deslocamento aleatório, Assistência de Escala,
+    Transformação Raster e Oscilar.
+  - Distorção/empenamento (15): Mudar a peça, Ondulação circular,
+    Pinçar/saliências, Pitada/Dilatação interna, Pixelate, Redemoinho, Apertar,
+    Azulejos, Caleidoscópio, Coordenadas polares, Curvatura da onda,
+    Deslocamento turbulento, Espelhar, Girar a peça e Curvatura do Fractal.
+  - Desfoque (5): de movimento, gaussiano, radial (zoom), rotacional e
+    direcional.
+  - Cor e luz (5): Brilho e contraste, Matiz e saturação, Inverter cores,
+    Preto e branco e Tom (tint).
+  - Opacidade (2): Piscar e Pulsar opacidade.
+  - Desenho e Borda (1): Brilho de borda (ângulo de luz, modo brilho ou
+    sombra).
+  - Outros (7): Black Flash (Kokusen), Impacto (Hit), Fumaça, Aura amaldiçoada,
+    Cortes (Desmantelar), Dissolver e Esticar ponto.
+
+Dissolver e Esticar ponto
+  - Dissolver: deforma qualquer parte da imagem com o dedo (empurrar, encolher,
+    inchar, girar e restaurar) e anima a Quantidade com keyframes. Pode ser
+    usado várias vezes na mesma camada.
+  - Esticar ponto: puxa a imagem como massinha a partir de um ponto e um raio.
+
+Área do efeito
+  - Desenhe onde uma distorção age: laço, caneta Bézier, pincel, varinha, balde
+    e borracha.
+  - Ímã que gruda no contorno do desenho.
+  - Disfarce automático dos buracos que a onda abre.
+
+Rig
+  - Boneco humano R15 ou stickman vira um objeto na timeline, com partes e
+    juntas editáveis direto na tela.
+
+Editor
+  - Curvar (Pivot Tail) na rotação.
+  - Copiar e colar curva, e relógio para acertar o tempo dos trechos.
+  - Beat Maker e marcas na timeline.
+  - Agulha fora do clipe: esticar o começo ou o fim até ela, ou mover o clipe
+    até a agulha.
+  - Grupos dentro de grupos (até 6 níveis).
+  - Cor, preenchimento e borda também em imagens e vídeos.
+  - Efeitos também em grupos.
+  - Atualização pelo próprio app (Sobre > Verificar atualização).
+  - Configurações: número de threads do motor de efeitos e resolução
+    adaptativa.
+
+
+DESEMPENHO (aparelhos fracos)
+
+  - O desenho passou a usar TRÊS shaders em vez de um único gigante:
+      * leve (67 linhas): camadas, formas, imagens e vídeos sem efeito;
+      * com distorção (390 linhas): ondas, redemoinhos, pontos, deformação e
+        área desenhada;
+      * completo (915 linhas): só quando a camada tem Aura, Fumaça, desfoques
+        por efeito ou Rig.
+    Cada camada paga apenas o que usa. As versões de distorção e completa são
+    compiladas na primeira vez que são necessárias (pausa curta, uma vez).
+  - O app reconhece a GPU do aparelho (Mali-4xx, Adreno 3xx, PowerVR SGX etc.)
+    e começa os efeitos num nível mais econômico quando ela é fraca.
+  - Resolução adaptativa liga sozinha em aparelho fraco, se você nunca mexeu
+    nessa opção. Pode ser desligada nas configurações.
+  - Aura amaldiçoada bem mais leve: de 80-96 para 24-32 leituras de textura por
+    ponto (a borda da chama fica com granulado fino em vez de "gomos").
+  - Desfoques sem cálculos pesados dentro do laço de amostras; no modo fraco
+    leem menos amostras, conforme o tamanho do borrão.
+  - Brilho de borda, Aura e Fumaça com menos passos no modo fraco.
+  - Borda de vídeo reaproveita o quadro da GPU em vez de criar um novo a cada
+    quadro.
+  - Área desenhada com borda suave calculada num tamanho menor quando o
+    desfoque é grande (resultado visual igual, ~4x menos pixels).
+  - Desfoque de movimento com menos cópias por distância no modo fraco.
+  - Parado e na exportação os efeitos sempre usam a qualidade cheia.
+
+
+CORREÇÕES
+
+  - Tela Sobre abria preta.
+  - O movimento do grupo ficava parado no vídeo exportado.
+  - Preview ficava pequeno ao voltar do segundo plano.
+  - Zoom estranho ao pausar abaixo de 480p (bug dos grupos).
+  - Distorções funcionando em grupos.
+  - Página das categorias de efeitos com rolagem.
+  - O shader de reserva (usado quando a distorção não compila no aparelho) não
+    compilava por falta de declarações; corrigido.
+
+
+LIMITAÇÕES CONHECIDAS
+
+  - A exportação limita o lado maior do vídeo a 1920 px: projetos 4K saem
+    reduzidos.
+  - Na primeira vez que uma distorção ou um efeito completo (Aura, Fumaça, Rig)
+    aparece, o preview pode pausar por instantes (compilação do shader).
+  - Em GPU muito fraca, efeitos pesados ainda podem derrubar o preview durante
+    o play; parado, eles aparecem em qualidade cheia.
+
+
+EM BREVE
+
+  - Efeitos de analog horror (chiado, VHS, tela de tubo).
+  - Ondulação (Curl), mapa de deslocamento e efeitos hexagonais.
+  - Mais desfoques.

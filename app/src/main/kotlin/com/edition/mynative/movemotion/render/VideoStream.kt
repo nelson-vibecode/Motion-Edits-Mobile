@@ -132,7 +132,10 @@ class VideoStream(
         val c = codec ?: return null
         if (failed) return null
         try {
-            val needSeek = lastPts == Long.MIN_VALUE || side != lastSide ||
+            // DESCER o tamanho (qualidade adaptativa, no play) NÃO busca de novo: o próximo quadro já sai menor.
+            // Antes cada troca voltava ao keyframe e decodificava tudo outra vez, e em aparelho fraco o vídeo congelava.
+            // SUBIR (ao pausar, para ficar nítido) refaz o quadro atual uma vez.
+            val needSeek = lastPts == Long.MIN_VALUE || side > lastSide ||
                 target < lastPts - frameUs || target - lastPts > JUMP_US
             if (!needSeek && target < lastPts + frameUs) return null
             if (needSeek) seek(c, target)

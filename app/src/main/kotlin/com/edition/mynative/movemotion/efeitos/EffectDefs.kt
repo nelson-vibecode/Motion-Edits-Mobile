@@ -77,7 +77,7 @@ interface EffectDef {
 
 /** Lista de todos os efeitos. Cada categoria mora na própria subpasta de `efeitos/`. */
 object EffectRegistry {
-    private val all: Map<String, EffectDef> = listOf<EffectDef>(RimLightEffect, GaussianBlurEffect, RadialBlurEffect, RotationalBlurEffect, DirectionalBlurEffect, BrightContrastEffect, HueSaturationEffect, InvertColorsEffect, BlackWhiteEffect, TintEffect, BlinkEffect, PulseOpacityEffect, RandomOffsetEffect, ScaleAssistEffect, RasterTransformEffect, OscillateEffect, MotionBlurEffect,
+    private val all: Map<String, EffectDef> = listOf<EffectDef>(RimLightEffect, NeonOutlineEffect, BorderRunnerEffect, ElectricEdgeEffect, HoloEdgeEffect, PunchZoomEffect, CameraShakeEffect, FrameStepEffect, LineBoilEffect, ShockwaveEffect, ChromaticAberrationEffect, HalftoneEffect, MangaBWEffect, HatchEffect, InkLineEffect, SpeedLinesEffect, FocusLinesEffect, KiraSparkleEffect, EmotionMarksEffect, ActionBackgroundEffect, DustFragmentsEffect, Parallax2DEffect, DepthLayerEffect, GaussianBlurEffect, RadialBlurEffect, RotationalBlurEffect, DirectionalBlurEffect, BrightContrastEffect, HueSaturationEffect, InvertColorsEffect, BlackWhiteEffect, TintEffect, BlinkEffect, PulseOpacityEffect, RandomOffsetEffect, ScaleAssistEffect, RasterTransformEffect, OscillateEffect, MotionBlurEffect,
         StretchPointEffect, LiquifyEffect, RigHumanEffect, RigStickEffect, BlackFlashEffect, ImpactEffect, SmokeEffect, CursedAuraEffect, SlashEffect, WaveWarpEffect, CircularRippleEffect, SwirlEffect, PinchBulgeEffect, InnerPinchBulgeEffect, SqueezeEffect, PixelateEffect, TurbulentDisplaceEffect, MirrorEffect, KaleidoscopeEffect, PolarCoordinatesEffect, TileRotateEffect, TileShiftEffect, TilesEffect, FractalWarpEffect
     ).associateBy { it.id }
 
@@ -100,11 +100,34 @@ object EffectRegistry {
     /** Verdadeiro na thread que exporta o vídeo: efeitos podem usar mais amostras (qualidade) que no preview. */
     val exporting: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
 
+    /**
+     * Quanto os efeitos da GPU devem economizar amostras (desfoques, brilho de borda, aura, ruído): 0 = cheio.
+     * Na exportação é sempre 0; no preview segue o nível de qualidade (aparelho fraco começa mais alto).
+     */
+    fun effectLod(): Float = if (exporting.get() == true) 0f else qualityLevel.coerceIn(0, 4).toFloat()
+
     private val slotTmp = ThreadLocal.withInitial { FloatArray(12) }
+    private val ptTmp = ThreadLocal.withInitial { FloatArray(8) }
+    private val xfTmp = ThreadLocal.withInitial { FloatArray(4) }
     private val tmp = ThreadLocal.withInitial { FloatArray(2) }
     private val vals = ThreadLocal.withInitial { FloatArray(96) }
 
     /** Soma dos deslocamentos (frações da largura e da altura) de todos os efeitos de [effects] no instante [time]. */
+    /**
+     * "Movimento em quadros": se a camada tem o efeito ligado, o tempo do movimento dela (posição, giro, tamanho e
+     * keyframes) só avança N vezes por segundo. Sem o efeito devolve o próprio [time].
+     */
+    fun steppedTime(effects: List<LayerEffect>, time: Float, start: Float): Float {
+        if (effects.isEmpty()) return time
+        for (e in effects) {
+            if (!e.enabled || e.id != FrameStepEffect.id) continue
+            val fps = e.valuesAt(time - start, vals.get()!!).let { vals.get()!![FrameStepEffect.FPS] }.coerceAtLeast(1f)
+            val rel = time - start
+            return start + Math.floor((rel * fps + 0.0001f).toDouble()).toFloat() / fps
+        }
+        return time
+    }
+
     fun offset(effects: List<LayerEffect>, time: Float, start: Float, out: FloatArray) {
         out[0] = 0f; out[1] = 0f
         if (effects.isEmpty()) return
@@ -156,7 +179,7 @@ object EffectRegistry {
         var pts: FloatArray? = null
         var np = 0
         var nextMask = n
-        val pt = FloatArray(8)
+        val pt = ptTmp.get()!!
         for (e in effects) {
             if (!e.enabled || np >= 24) continue
             val d = all[e.id] ?: continue
@@ -207,7 +230,7 @@ object EffectRegistry {
         }
         // efeitos desenhados por cima (JJK etc.): até 3 por camada
         var fxv: FloatArray? = null
-        val xf = FloatArray(4)
+        val xf = xfTmp.get()!!
         var fxm: FloatArray? = null
         var fxt: FloatArray? = null
         var fxp: FloatArray? = null
