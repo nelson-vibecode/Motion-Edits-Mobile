@@ -183,6 +183,11 @@ class EglPlayerView @JvmOverloads constructor(
         renderer?.requestRender()
     }
 
+    /** Pede que os shaders de distorção ([flags] 1) e completo (2) sejam compilados já, fora do meio de um arrasto. */
+    fun warmPrograms(flags: Int) {
+        renderer?.post { it.warmPrograms(flags) }
+    }
+
     /** Redesenha o quadro atual (uma fonte de vídeo recebeu um quadro novo). Qualquer thread. */
     fun redraw() {
         renderer?.requestRender()

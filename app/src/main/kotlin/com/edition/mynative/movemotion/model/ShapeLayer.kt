@@ -251,7 +251,8 @@ class ShapeLayer(
     fun applyTime(time: Float) {
         fxTime = time
         if (!hasKeys) return
-        val rel = time - start
+        // "Movimento em quadros": o movimento (keyframes) anda em degraus; os efeitos continuam lisos
+        val rel = (if (effects.isEmpty()) time else EffectRegistry.steppedTime(effects, time, start)) - start
         var cx = x + w / 2f
         var cy = y + h / 2f
         sample(keys(Track.SCALE), rel) { p, q, f ->

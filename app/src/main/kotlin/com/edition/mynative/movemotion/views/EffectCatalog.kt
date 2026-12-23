@@ -70,6 +70,36 @@ object EffectCatalog {
                 tags = listOf("Agitação", "Ajuste de Propriedade", "Automático"),
                 presets = emptyList(),
                 icon = EffectIconKind.OSCILLATE
+            ),
+            EffectItem(
+                id = "punch_zoom",
+                title = "Zoom de impacto",
+                english = "Punch Zoom",
+                hint = "O objeto bate no tamanho, como um golpe",
+                description = "O objeto cresce de repente e volta rápido, como o quadro de um soco de mangá. Ajuste a força, as batidas por segundo e a queda. Com a Mola ligada ele passa do ponto e volta.",
+                tags = listOf("Zoom", "Impacto", "Golpe", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "camera_shake",
+                title = "Tremida de câmera",
+                english = "Camera Shake",
+                hint = "Sacode como câmera na mão, em quadros",
+                description = "Sacode o objeto em quadros (12 fps dá o visual de anime), com giro e zoom junto. Rajadas faz o tremor vir forte e se acalmar, como numa explosão.",
+                tags = listOf("Tremer", "Câmera", "Impacto", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "frame_step",
+                title = "Movimento em quadros",
+                english = "Step Motion",
+                hint = "Animação 'de dois em dois quadros'",
+                description = "A posição, o giro, o tamanho e os keyframes do objeto só mudam N vezes por segundo, como animação feita à mão (12 fps ou 8 fps). Os outros efeitos continuam lisos.",
+                tags = listOf("Quadros", "Anime", "12 fps", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
             )
         ),
         EffectCategory.DISTORT to listOf(
@@ -222,6 +252,36 @@ object EffectCatalog {
                 tags = listOf("Ruído", "Automático"),
                 presets = emptyList(),
                 icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "line_boil",
+                title = "Traço tremido",
+                english = "Line Boil",
+                hint = "O desenho 'ferve' como feito à mão",
+                description = "A imagem ondula de leve e muda a cada quadro, como as linhas de um desenho animado à mão que nunca ficam paradas. Use pouca intensidade e 8 a 12 fps.",
+                tags = listOf("Traço", "Tremer", "À mão", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "shockwave",
+                title = "Onda de choque",
+                english = "Shockwave",
+                hint = "Anel de impacto que se espalha",
+                description = "Um anel nasce no centro e se espalha, empurrando a imagem e acendendo uma luz fina no anel. Vem em ondas repetidas. Ponha antes dos outros efeitos de cor da lista.",
+                tags = listOf("Impacto", "Anel", "Explosão", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "perspective_3d",
+                title = "Perspectiva 3D",
+                english = "3D Perspective",
+                hint = "Inclina a imagem como uma folha no espaço",
+                description = "Inclina a imagem como uma folha de papel no espaço, com perspectiva: o lado perto fica maior e o lado longe menor. É só mexer em 'Inclinar' (frente/trás e lados). Anime os ângulos para a imagem virar. Use Zoom se a imagem sair da caixa.",
+                tags = listOf("3D", "Perspectiva", "Inclinar", "Giro"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
             )
         ),
         EffectCategory.OTHER to listOf(
@@ -362,6 +422,56 @@ object EffectCatalog {
                 tags = listOf("Borda", "Luz", "Sol", "Sombra"),
                 presets = emptyList(),
                 icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "border_neon",
+                title = "Contorno neon",
+                english = "Neon Outline",
+                hint = "Borda brilhando e pulsando",
+                description = "A borda do objeto acende como um letreiro de neon e pulsa no ritmo que você escolher. Mude a cor, a espessura e a força do pulso, ou anime a Intensidade para piscar no beat.",
+                tags = listOf("Borda", "Neon", "Brilho", "Pulsar"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "border_runner",
+                title = "Luz percorrendo a borda",
+                english = "Border Runner",
+                hint = "Um brilho dá voltas no contorno",
+                description = "Um trecho de luz, com rastro, corre em volta da borda do objeto. Velocidade negativa gira ao contrário. Bom para revelar personagens ou dar destaque.",
+                tags = listOf("Borda", "Luz", "Correr", "Rastro"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "border_electric",
+                title = "Borda elétrica",
+                english = "Electric Edge",
+                hint = "Raios correndo pela borda",
+                description = "Raios finos percorrem a borda e mudam de forma a cada quadro, como uma descarga elétrica. Ajuste a escala, a dureza e quantos quadros por segundo eles trocam.",
+                tags = listOf("Borda", "Raio", "Elétrico", "Energia"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "border_holo",
+                title = "Borda arco-íris",
+                english = "Holo Edge",
+                hint = "Cores do arco-íris em volta do contorno",
+                description = "As cores do arco-íris correm em volta da borda, como um holograma. Escolha a velocidade, o sentido e quantos arcos cabem numa volta.",
+                tags = listOf("Borda", "Arco-íris", "Holograma", "Cor"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "ink_line",
+                title = "Contorno de tinta",
+                english = "Ink Line",
+                hint = "Linha de caneta, grossa e fina",
+                description = "Uma linha de caneta segue a silhueta e os detalhes do desenho, mais grossa de um lado (o da sombra) e fina do outro. Pode tremer a cada quadro, como um traço feito à mão.",
+                tags = listOf("Contorno", "Tinta", "Traço", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
             )
         ),
         EffectCategory.COLOR_LIGHT to listOf(
@@ -412,6 +522,130 @@ object EffectCatalog {
                 hint = "Pinta tudo de uma cor",
                 description = "Pinta a camada com uma cor só, mantendo luz e sombra. Bom para cenas azuladas, vermelhas ou sépia.",
                 tags = listOf("Cor", "Clima"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "chromatic_aberration",
+                title = "Aberração cromática",
+                english = "Chromatic Aberration",
+                hint = "Vermelho e azul se separam",
+                description = "O vermelho e o azul se separam do verde, como numa lente ou no golpe de um anime. Em linha (ângulo) ou radial. A Batida faz a separação vir forte e acalmar.",
+                tags = listOf("Cor", "Lente", "Impacto", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "manga_bw",
+                title = "Preto e branco de mangá",
+                english = "Manga B&W",
+                hint = "Só tinta e papel, sem cinza",
+                description = "Deixa a imagem só em tinta e papel, sem cinza (ou com 3 a 5 níveis para sombras chapadas). O Limiar escolhe o que vira preto. Papel transparente deixa só a tinta.",
+                tags = listOf("Preto e branco", "Limiar", "Mangá", "Tinta"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            )
+        ),
+        EffectCategory.PROCEDURAL to listOf(
+            EffectItem(
+                id = "halftone",
+                title = "Retícula (screentone)",
+                english = "Halftone",
+                hint = "Sombras viram pontinhos de mangá",
+                description = "As sombras viram pontinhos, como a tinta impressa do mangá: quanto mais escuro, maior o ponto. Escolha o tamanho, o ângulo e a tinta, ou mantenha a cor da imagem nos pontos.",
+                tags = listOf("Retícula", "Pontos", "Mangá", "Tinta"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "hatching",
+                title = "Hachura",
+                english = "Hatching",
+                hint = "Sombras feitas de riscos de caneta",
+                description = "As sombras viram riscos de caneta, cruzando por camadas: quanto mais escuro, mais camadas. Pode ficar por cima da imagem ou no papel branco, e tremer a cada quadro.",
+                tags = listOf("Riscos", "Caneta", "Sombra", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "speed_lines",
+                title = "Linhas de velocidade",
+                english = "Speed Lines",
+                hint = "Riscos retos correndo atrás do objeto",
+                description = "Riscos retos, finos numa ponta e grossos na outra, passam correndo como nos quadros de corrida e de golpe do mangá. Trocam de lugar a cada quadro. Ficam atrás do objeto ou por cima.",
+                tags = listOf("Velocidade", "Linhas", "Corrida", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "focus_lines",
+                title = "Linhas de foco",
+                english = "Focus Lines",
+                hint = "Raios em volta do personagem",
+                description = "Raios saem em volta de um ponto, deixando o centro livre, para mostrar surpresa, foco e golpes. Ficam mais grossos para fora e trocam a cada quadro.",
+                tags = listOf("Foco", "Raios", "Surpresa", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "kira_sparkle",
+                title = "Brilho Kira",
+                english = "Kira Sparkle",
+                hint = "Estrelinhas que piscam",
+                description = "Estrelinhas de 4 pontas acendem e apagam em lugares que mudam a cada piscada, como os brilhos de cabelo, olhos e cenas bonitas do mangá. Podem ficar só sobre o desenho.",
+                tags = listOf("Brilho", "Estrela", "Kira", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "emotion_marks",
+                title = "Marcas de emoção",
+                english = "Emotion Marks",
+                hint = "Gotas de suor e veia de raiva",
+                description = "Gotas de suor frio que caem e somem, ou a veia de raiva que pulsa. Escolha a posição, o tamanho, a quantidade e a cor.",
+                tags = listOf("Suor", "Raiva", "Emoção", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "action_background",
+                title = "Fundo de ação",
+                english = "Action Background",
+                hint = "Explosão, espiral, listras ou pontos",
+                description = "Preenche o fundo atrás do objeto com um desenho de mangá: explosão de cunhas, espiral, listras ou pontos que crescem. Gira sozinho e pode trocar em quadros. Só aparece onde o objeto é transparente.",
+                tags = listOf("Fundo", "Explosão", "Espiral", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "dust_fragments",
+                title = "Poeira e fragmentos",
+                english = "Dust and Debris",
+                hint = "Partículas voando e sumindo",
+                description = "Partículas voam numa direção (poeira suave ou cacos) e somem, para golpes, passos e explosões. Ficam por cima do objeto.",
+                tags = listOf("Poeira", "Cacos", "Partículas", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            )
+        ),
+        EffectCategory.THREE_D to listOf(
+            EffectItem(
+                id = "parallax_25d",
+                title = "Paralaxe 2.5D",
+                english = "Parallax 2.5D",
+                hint = "A imagem ganha profundidade",
+                description = "A imagem ganha profundidade quando a câmera se mexe. A profundidade vem da luz da imagem: partes claras ficam perto e escuras longe (ou o contrário). Anime a Câmera X/Y ou use o Balanço automático.",
+                tags = listOf("2.5D", "Profundidade", "Câmera", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "depth_layer",
+                title = "Camada em profundidade",
+                english = "Depth Layer",
+                hint = "Dá uma distância (Z) a cada camada",
+                description = "Dá a esta camada uma distância (Z). Copie o efeito para as outras camadas, anime a mesma câmera em todas e só mude o Z: as de perto andam mais e as de longe andam menos.",
+                tags = listOf("2.5D", "Camadas", "Z", "Mangá"),
                 presets = emptyList(),
                 icon = EffectIconKind.WARP
             )

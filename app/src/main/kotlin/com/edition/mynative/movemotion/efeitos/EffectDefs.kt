@@ -77,11 +77,37 @@ interface EffectDef {
 
 /** Lista de todos os efeitos. Cada categoria mora na própria subpasta de `efeitos/`. */
 object EffectRegistry {
-    private val all: Map<String, EffectDef> = listOf<EffectDef>(RimLightEffect, GaussianBlurEffect, RadialBlurEffect, RotationalBlurEffect, DirectionalBlurEffect, BrightContrastEffect, HueSaturationEffect, InvertColorsEffect, BlackWhiteEffect, TintEffect, BlinkEffect, PulseOpacityEffect, RandomOffsetEffect, ScaleAssistEffect, RasterTransformEffect, OscillateEffect, MotionBlurEffect,
+    private val all: Map<String, EffectDef> = listOf<EffectDef>(RimLightEffect, NeonOutlineEffect, BorderRunnerEffect, ElectricEdgeEffect, HoloEdgeEffect, PunchZoomEffect, CameraShakeEffect, FrameStepEffect, LineBoilEffect, ShockwaveEffect, ChromaticAberrationEffect, HalftoneEffect, MangaBWEffect, HatchEffect, InkLineEffect, SpeedLinesEffect, FocusLinesEffect, KiraSparkleEffect, EmotionMarksEffect, ActionBackgroundEffect, DustFragmentsEffect, Parallax2DEffect, DepthLayerEffect, Perspective3DEffect, GaussianBlurEffect, RadialBlurEffect, RotationalBlurEffect, DirectionalBlurEffect, BrightContrastEffect, HueSaturationEffect, InvertColorsEffect, BlackWhiteEffect, TintEffect, BlinkEffect, PulseOpacityEffect, RandomOffsetEffect, ScaleAssistEffect, RasterTransformEffect, OscillateEffect, MotionBlurEffect,
         StretchPointEffect, LiquifyEffect, RigHumanEffect, RigStickEffect, BlackFlashEffect, ImpactEffect, SmokeEffect, CursedAuraEffect, SlashEffect, WaveWarpEffect, CircularRippleEffect, SwirlEffect, PinchBulgeEffect, InnerPinchBulgeEffect, SqueezeEffect, PixelateEffect, TurbulentDisplaceEffect, MirrorEffect, KaleidoscopeEffect, PolarCoordinatesEffect, TileRotateEffect, TileShiftEffect, TilesEffect, FractalWarpEffect
     ).associateBy { it.id }
 
     fun get(id: String): EffectDef? = all[id]
+
+    private val kindCache = HashMap<String, Int>()
+
+    /**
+     * Que shader o efeito [id] usa: 1 = distorção, 2 = efeitos por cima (completo), 0 = nenhum dos dois (só movimento/
+     * opacidade/cor simples). Descoberto uma vez, perguntando ao efeito com os valores padrão.
+     */
+    fun shaderKind(id: String): Int {
+        synchronized(kindCache) {
+            kindCache[id]?.let { return it }
+            val d = all[id]
+            var k = 0
+            if (d != null) {
+                val v = FloatArray(maxOf(d.params.size, 40)) { if (it < d.params.size) d.params[it].def else 0f }
+                val o = FloatArray(16)
+                try {
+                    if (d.warp(v, 0.5f, o)) k = k or 1
+                    o.fill(0f)
+                    if (d.fx(v, 0.5f, o)) k = k or 2
+                } catch (_: Throwable) {
+                }
+            }
+            kindCache[id] = k
+            return k
+        }
+    }
 
     fun create(id: String, presetId: String): LayerEffect? {
         val d = all[id] ?: return null
@@ -113,6 +139,21 @@ object EffectRegistry {
     private val vals = ThreadLocal.withInitial { FloatArray(96) }
 
     /** Soma dos deslocamentos (frações da largura e da altura) de todos os efeitos de [effects] no instante [time]. */
+    /**
+     * "Movimento em quadros": se a camada tem o efeito ligado, o tempo do movimento dela (posição, giro, tamanho e
+     * keyframes) só avança N vezes por segundo. Sem o efeito devolve o próprio [time].
+     */
+    fun steppedTime(effects: List<LayerEffect>, time: Float, start: Float): Float {
+        if (effects.isEmpty()) return time
+        for (e in effects) {
+            if (!e.enabled || e.id != FrameStepEffect.id) continue
+            val fps = e.valuesAt(time - start, vals.get()!!).let { vals.get()!![FrameStepEffect.FPS] }.coerceAtLeast(1f)
+            val rel = time - start
+            return start + Math.floor((rel * fps + 0.0001f).toDouble()).toFloat() / fps
+        }
+        return time
+    }
+
     fun offset(effects: List<LayerEffect>, time: Float, start: Float, out: FloatArray) {
         out[0] = 0f; out[1] = 0f
         if (effects.isEmpty()) return

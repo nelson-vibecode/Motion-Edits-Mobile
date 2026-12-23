@@ -2741,9 +2741,57 @@ class ProjectActivity : AppCompatActivity() {
     private var texturesWarmed = false
 
     /** Envia ao player EGL as camadas visíveis agora (de baixo para cima). */
+    // ---- edição ao vivo: enquanto o valor/movimento muda, o preview parado desenha mais leve e volta ao normal logo depois
+    private var interactive = false
+    private var restoringQuality = false
+    private var programsWarmed = 0
+    private val endInteractive = Runnable {
+        if (_binding == null || playing) return@Runnable
+        interactive = false
+        EffectRegistry.qualityLevel = 0
+        binding.player.setRenderScale(1f)
+        restoringQuality = true
+        try {
+            pushFrame()
+        } finally {
+            restoringQuality = false
+        }
+    }
+
+    private fun beginInteractive() {
+        if (playing || restoringQuality || _binding == null) return
+        // só vale a pena com efeitos ou grupos (o resto já é leve)
+        if (layers.none { it.effects.isNotEmpty() || it.kind == LayerKind.GROUP }) return
+        if (!interactive) {
+            interactive = true
+            val base = com.edition.mynative.movemotion.engine.DeviceTier.baseLevel
+            EffectRegistry.qualityLevel = maxOf(1, base)
+            if (base >= 2 && com.edition.mynative.movemotion.engine.FxSettings.adaptiveRes) {
+                binding.player.setRenderScale(if (base >= 3) 0.5f else 0.7f)
+            }
+        }
+        binding.root.removeCallbacks(endInteractive)
+        binding.root.postDelayed(endInteractive, 450)
+    }
+
+    /** Compila os shaders de distorção/completo assim que o projeto tem efeitos, em vez de no meio de um arrasto. */
+    private fun warmProgramsIfNeeded() {
+        if (programsWarmed >= 3) return
+        var need = 0
+        for (l in layers) for (e in l.effects) {
+            need = need or EffectRegistry.shaderKind(e.id)
+        }
+        need = need and programsWarmed.inv()
+        if (need == 0) return
+        programsWarmed = programsWarmed or need
+        binding.player.warmPrograms(need)
+    }
+
     private fun pushFrame() {
         // "Mover com": o pai pode ter sido mexido (painel, arrasto na tela) sem a agulha andar
         LayerLinks.update(layers, compAspect())
+        beginInteractive()
+        warmProgramsIfNeeded()
         val snapOf = { l: ShapeLayer ->
             val src = hub.get(l)
             if (l.isNull) null
@@ -2767,6 +2815,8 @@ class ProjectActivity : AppCompatActivity() {
     private fun play() {
         if (playing) return
         playing = true
+        binding.root.removeCallbacks(endInteractive)
+        interactive = false
         lastFrameNanos = 0L
         quality.reset(SystemClock.uptimeMillis())
         audio.update(layers, time, true)
