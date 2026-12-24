@@ -58,18 +58,36 @@ object Mp4Exporter {
         var prefetch: Prefetcher<Bitmap>? = null
     }
 
-    /** Mostra o diálogo de progresso e exporta em segundo plano; [layers] deve ser uma cópia. */
+    /** Escolhas da janela de exportação. [short] = lado menor em px (0 = o do projeto); [fps] 0 = o do projeto. */
+    class Options(
+        val short: Int, val fps: Int, val quality: Int, val from: Float, val to: Float,
+        val png: Boolean, val background: Boolean, val notify: Boolean, val reuse: Boolean
+    )
+
+    /** Endereço do último arquivo salvo na galeria (para o aviso "exportação pronta" abrir). */
+    var lastUri: Uri? = null
+
+    /** Abre a janela de configuração e depois exporta, com progresso e tempo restante. */
     fun runWithDialog(
         activity: AppCompatActivity,
         p: Project,
         layers: List<ShapeLayer>,
         onFinished: () -> Unit = {}
     ) {
+        ExportDialog.show(activity, p, layers, onFinished) { o -> start(activity, p, layers, o, onFinished) }
+    }
+
+    private fun start(
+        activity: AppCompatActivity, p: Project, layers: List<ShapeLayer>, o: Options, onFinished: () -> Unit
+    ) {
         val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        val info = android.widget.TextView(activity).apply { text = "Preparando…" }
         val pad = (20 * activity.resources.displayMetrics.density).toInt()
-        val box = FrameLayout(activity).apply {
+        val box = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
             addView(bar)
+            addView(info)
         }
         val cancel = AtomicBoolean(false)
         val dialog = AlertDialog.Builder(activity)
@@ -79,41 +97,71 @@ object Mp4Exporter {
             .setNegativeButton(R.string.cancel) { _, _ -> cancel.set(true) }
             .show()
         val app = activity.applicationContext
-        // exportar leva um tempo: a tela não pode apagar no meio
         activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (o.background) ExportService.start(app)
+        val began = android.os.SystemClock.elapsedRealtime()
         Thread({
             var lastPct = -1
-            val result = export(app, p, layers, cancel) { pct ->
-                // só avisa a tela quando a porcentagem muda (a exportação rápida gera centenas de quadros por segundo)
+            val result = export(app, p, layers, o, cancel) { pct ->
                 if (pct != lastPct) {
                     lastPct = pct
-                    activity.runOnUiThread { bar.progress = pct }
+                    val spent = (android.os.SystemClock.elapsedRealtime() - began) / 1000
+                    val left = if (pct >= 3) "Faltam cerca de ${clock(spent * (100 - pct) / pct)}" else "Calculando o tempo…"
+                    if (o.background) ExportService.progress(app, pct, left)
+                    activity.runOnUiThread {
+                        bar.progress = pct
+                        info.text = "$pct% · $left"
+                    }
                 }
             }
+            val total = clock((android.os.SystemClock.elapsedRealtime() - began) / 1000)
+            if (o.background) ExportService.stop(app)
+            if (o.notify && result != Outcome.CANCELLED) ExportService.done(app, result == Outcome.OK, total, o.png)
             activity.runOnUiThread {
                 activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 if (!activity.isFinishing && !activity.isDestroyed) dialog.dismiss()
-                val msg = when (result) {
-                    Outcome.OK -> R.string.export_done
-                    Outcome.CANCELLED -> R.string.export_cancelled
-                    Outcome.FAILED -> R.string.export_failed
-                }
-                Toast.makeText(app, msg, Toast.LENGTH_LONG).show()
+                val msg = app.getString(
+                    when (result) {
+                        Outcome.OK -> R.string.export_done
+                        Outcome.CANCELLED -> R.string.export_cancelled
+                        Outcome.FAILED -> R.string.export_failed
+                    }
+                )
+                Toast.makeText(app, if (result == Outcome.OK) "$msg ($total)" else msg, Toast.LENGTH_LONG).show()
                 onFinished()
             }
         }, "Claude-export").start()
     }
 
+    private fun clock(s: Long) = if (s >= 60) "${s / 60} min ${s % 60} s" else "$s s"
+
+    fun size(p: Project, short: Int): IntArray {
+        var w = p.width.coerceAtLeast(2).toFloat()
+        var h = p.height.coerceAtLeast(2).toFloat()
+        var k = if (short > 0) short / minOf(w, h) else 1f
+        if (max(w, h) * k > MAX_SIDE) k = MAX_SIDE / max(w, h)
+        w *= k
+        h *= k
+        // H.264 exige dimensões pares
+        return intArrayOf((w.toInt() and 1.inv()).coerceAtLeast(2), (h.toInt() and 1.inv()).coerceAtLeast(2))
+    }
+
+    fun bitrate(w: Int, h: Int, fps: Int, quality: Int): Int =
+        (w.toLong() * h * fps * floatArrayOf(0.06f, 0.1f, 0.18f)[quality]).toLong()
+            .coerceIn(1_000_000L, 40_000_000L).toInt()
+
     fun export(
         ctx: Context,
         p: Project,
         layers: List<ShapeLayer>,
+        o: Options,
         cancel: AtomicBoolean,
         onProgress: (Int) -> Unit
     ): Outcome {
+        lastUri = null
         val tmp = File(ctx.cacheDir, "export_${System.currentTimeMillis()}.mp4")
         val outcome = try {
-            render(ctx, p, layers, tmp, cancel, onProgress)
+            render(ctx, p, layers, o, tmp, cancel, onProgress)
         } catch (e: Exception) {
             Outcome.FAILED
         } catch (e: OutOfMemoryError) {
@@ -124,7 +172,7 @@ object Mp4Exporter {
             return outcome
         }
         val saved = try {
-            publish(ctx, tmp, p.name)
+            publish(ctx, tmp, p.name, o.png)
         } catch (e: Exception) {
             false
         }
@@ -135,44 +183,47 @@ object Mp4Exporter {
     private fun render(
         ctx: Context,
         p: Project,
-        layers: List<ShapeLayer>,
+        all: List<ShapeLayer>,
+        o: Options,
         out: File,
         cancel: AtomicBoolean,
         onProgress: (Int) -> Unit
     ): Outcome {
-        val fps = p.fps.coerceIn(1, 60)
-        var w = p.width.coerceAtLeast(2)
-        var h = p.height.coerceAtLeast(2)
-        val big = max(w, h)
-        if (big > MAX_SIDE) {
-            val s = MAX_SIDE.toFloat() / big
-            w = (w * s).toInt()
-            h = (h * s).toInt()
+        val fps = (if (o.fps > 0) o.fps else p.fps).coerceIn(1, 60)
+        val (outW, outH) = size(p, o.short)
+        val total = (o.to - o.from).coerceAtLeast(1f / fps)
+        val frames = if (o.png) 1 else ceil(total * fps).toInt().coerceAtLeast(1)
+        val bitrate = bitrate(outW, outH, fps, o.quality)
+        // o trecho escolhido vira o instante 0: as camadas são cópias deslocadas no tempo
+        val layers = all.map { l -> l.copy(l.id).also { it.start = l.start - o.from } }
+        // para o áudio, quem começa antes do trecho é aparado
+        val sound = layers.mapNotNull { l ->
+            if (l.start >= 0f) l
+            else if (l.start + l.duration <= 0f) null
+            else l.copy(l.id).also {
+                it.srcStart = l.srcStart - l.start * l.speed
+                it.duration = l.duration + l.start
+                it.start = 0f
+            }
         }
-        // H.264 exige dimensões pares
-        w = (w and 1.inv()).coerceAtLeast(2)
-        h = (h and 1.inv()).coerceAtLeast(2)
-
-        val total = (layers.maxOfOrNull { it.start + it.duration } ?: p.layerSeconds.toFloat())
-            .coerceAtLeast(1f)
-        val frames = ceil(total * fps).toInt().coerceAtLeast(1)
-        val bitrate = (w.toLong() * h * fps * 0.1).toLong().coerceIn(1_000_000L, 40_000_000L).toInt()
-        val outW = w
-        val outH = h
+        // quadros parados só com certeza: sem vídeo, sem efeito ligado e sem keyframe
+        val still = o.reuse && layers.none { l ->
+            l.kind == LayerKind.VIDEO || l.effects.any { it.enabled } || l.tracks.any { it.isNotEmpty() }
+        }
         val side = max(outW, outH)
         val report = onProgress
 
         onProgress(0)
 
         // O áudio é mixado numa thread própria, EM PARALELO ao render do vídeo (Claude Engine)
-        val hasSound = layers.any {
+        val hasSound = !o.png && sound.any {
             (it.kind == LayerKind.VIDEO || it.kind == LayerKind.AUDIO) && !it.muted && it.volume > 0.001f && it.uri != null
         }
         var audioTask: FutureTask<EncoderPipeline.Audio?>? = null
         if (hasSound) {
             val task = FutureTask<EncoderPipeline.Audio?>(Callable<EncoderPipeline.Audio?> {
                 val aac = try {
-                    AudioMix.build(ctx, layers, total, cancel)
+                    AudioMix.build(ctx, sound, total, cancel)
                 } catch (e: Exception) {
                     null
                 }
@@ -259,6 +310,17 @@ object Mp4Exporter {
                     check(drawer.init()) { "shader" }
                 }
 
+                private var seen: List<String>? = null
+
+                override fun changed(index: Int): Boolean {
+                    if (!still) return true
+                    val t = index.toFloat() / fps
+                    val now = layers.filter { it.shown && t >= it.start && t < it.start + it.duration }.map { it.id }
+                    val diff = now != seen
+                    seen = now
+                    return diff
+                }
+
                 override fun drawFrame(index: Int) {
                     // na exportação os efeitos podem usar mais amostras (ex.: desfoque de movimento)
                     EffectRegistry.exporting.set(true)
@@ -314,6 +376,10 @@ object Mp4Exporter {
             cfg.bitrate = bitrate
             cfg.outPath = out.absolutePath
 
+            if (o.png) {
+                snapshot(renderer, outW, outH, out)
+                return Outcome.OK
+            }
             val res = EncoderPipeline.run(cfg, renderer, audioTask, listener)
             return if (res == EncoderPipeline.Result.CANCELLED) Outcome.CANCELLED else Outcome.OK
         } finally {
@@ -324,26 +390,52 @@ object Mp4Exporter {
         }
     }
 
+    /** Desenha o primeiro quadro numa superfície fora da tela e grava em PNG. */
+    private fun snapshot(r: EncoderPipeline.Renderer, w: Int, h: Int, out: File) {
+        val reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 2)
+        val core = com.edition.mynative.movemotion.engine.EglCore()
+        try {
+            core.attachSurface(reader.surface)
+            core.makeCurrent()
+            r.init()
+            r.drawFrame(0)
+            val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+            android.opengl.GLES20.glReadPixels(0, 0, w, h, android.opengl.GLES20.GL_RGBA, android.opengl.GLES20.GL_UNSIGNED_BYTE, buf)
+            val raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            raw.copyPixelsFromBuffer(buf)
+            val m = android.graphics.Matrix().apply { postScale(1f, -1f) }
+            val img = Bitmap.createBitmap(raw, 0, 0, w, h, m, false)
+            out.outputStream().use { img.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            r.release()
+        } finally {
+            core.release()
+            reader.close()
+        }
+    }
+
     /** Copia o MP4 pronto para a galeria (Filmes/MoveMotion). */
-    private fun publish(ctx: Context, src: File, projectName: String): Boolean {
+    private fun publish(ctx: Context, src: File, projectName: String, png: Boolean): Boolean {
         val safe = projectName.replace(Regex("[^A-Za-z0-9 _-]"), "_").trim().ifEmpty { "MoveMotion" }
-        val fileName = "$safe-${System.currentTimeMillis()}.mp4"
+        val fileName = "$safe-${System.currentTimeMillis()}." + if (png) "png" else "mp4"
 
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/MoveMotion")
+                put(MediaStore.Video.Media.MIME_TYPE, if (png) "image/png" else "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, (if (png) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_MOVIES) + "/MoveMotion")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
             val resolver = ctx.contentResolver
-            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+            val uri = resolver.insert(
+                if (png) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values
+            ) ?: return false
             return try {
                 val output = resolver.openOutputStream(uri) ?: throw IllegalStateException()
                 output.use { o -> src.inputStream().use { it.copyTo(o) } }
                 values.clear()
                 values.put(MediaStore.Video.Media.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
+                lastUri = uri
                 true
             } catch (e: Exception) {
                 resolver.delete(uri, null, null)

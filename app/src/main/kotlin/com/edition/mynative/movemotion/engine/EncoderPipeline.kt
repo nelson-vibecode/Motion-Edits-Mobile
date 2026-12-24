@@ -35,6 +35,7 @@ object EncoderPipeline {
 
     /** Desenho dos quadros; init/drawFrame/release rodam na thread de render, com o contexto GL atual. */
     interface Renderer {
+        fun changed(index: Int): Boolean = true
         fun init()
         fun drawFrame(index: Int)
         fun release()
@@ -95,6 +96,11 @@ object EncoderPipeline {
                     break
                 }
                 dr.rethrowIfFailed()
+                // quadro igual ao anterior: não redesenha (o player segura o último na tela)
+                if (i < cfg.frames - 1 && !renderer.changed(i)) {
+                    listener.onProgress(i * 100 / cfg.frames)
+                    continue
+                }
                 renderer.drawFrame(i)
                 core.setPresentationTime(i * 1_000_000_000L / cfg.fps)
                 core.swapBuffers()

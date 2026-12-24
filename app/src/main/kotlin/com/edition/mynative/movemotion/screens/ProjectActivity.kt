@@ -84,6 +84,15 @@ class ProjectActivity : AppCompatActivity() {
         if (added != null && (EffectRegistry.isLiquify(added.id) || EffectRegistry.isRig(added.id))) {
             openMaskEditor(layer, added)
         } else if (added != null && EffectRegistry.hasArea(added.id)) {
+            if (added.id == GlowTotalEffect.id) {
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("Desenhar onde brilha?")
+                    .setMessage("Pinte em cima da imagem os lugares que devem brilhar. Se preferir, o brilho cobre tudo (dá para desenhar depois, no menu ⋮ do efeito).")
+                    .setPositiveButton("Desenhar") { _, _ -> openMaskEditor(layer, added) }
+                    .setNegativeButton("Imagem toda", null)
+                    .show()
+                return@registerForActivityResult
+            }
             if (EffectRegistry.isFxArea(added.id)) {
                 androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle("Desenhar o formato da aura?")
@@ -162,6 +171,15 @@ class ProjectActivity : AppCompatActivity() {
         val (l, e) = maskTarget ?: return@registerForActivityResult
         maskTarget = null
         val d = r.data
+        // Recortar: a área desenhada vira um objeto novo (o efeito é só o "portador" do desenho)
+        if (e.id == CutoutEffect.id && !l.effects.contains(e)) {
+            val bmp = if (r.resultCode == RESULT_OK) {
+                d?.getStringExtra("mask_path")?.let { android.graphics.BitmapFactory.decodeFile(it) }
+            } else null
+            if (bmp != null) cutToObject(l, bmp, d?.getFloatExtra("mask_soft", 0f) ?: 0f)
+            pushFrame()
+            return@registerForActivityResult
+        }
         if (r.resultCode == RESULT_OK && d != null && l.effects.contains(e)) {
             if (d.getBooleanExtra("mask_clear", false)) {
                 e.mask = null
@@ -177,6 +195,115 @@ class ProjectActivity : AppCompatActivity() {
         }
         pushFrame()
         if (::effectsPanel.isInitialized) effectsPanel.refresh()
+    }
+
+    /**
+     * Guarda só o pedaço desenhado da imagem como um PNG do tamanho do pedaço e troca a camada por ele, no
+     * mesmo lugar da tela. O arquivo original não muda; desfazer traz a imagem inteira de volta.
+     */
+    private fun cutToObject(l: ShapeLayer, mask: android.graphics.Bitmap, soft: Float) {
+        val src = hub.get(l)?.bitmap ?: return
+        val soften = if (soft > 0.005f) WarpMaskBlur.soften(mask, soft) else mask
+        val full = src.copy(android.graphics.Bitmap.Config.ARGB_8888, true) ?: return
+        full.setHasAlpha(true)
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        paint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN)
+        android.graphics.Canvas(full).drawBitmap(soften, null, android.graphics.Rect(0, 0, full.width, full.height), paint)
+        // caixa do que sobrou visível
+        var left = full.width
+        var top = full.height
+        var right = -1
+        var bottom = -1
+        val row = IntArray(full.width)
+        for (y in 0 until full.height) {
+            full.getPixels(row, 0, full.width, 0, y, full.width, 1)
+            for (x in row.indices) {
+                if ((row[x] ushr 24) <= 8) continue
+                if (x < left) left = x
+                if (x > right) right = x
+                if (y < top) top = y
+                bottom = y
+            }
+        }
+        if (right < left) {
+            Toast.makeText(this, "Nada foi selecionado", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val piece = android.graphics.Bitmap.createBitmap(full, left, top, right - left + 1, bottom - top + 1)
+        val id = UUID.randomUUID().toString()
+        val dir = java.io.File(filesDir, "cuts").apply { mkdirs() }
+        val file = java.io.File(dir, "$id.png")
+        try {
+            java.io.FileOutputStream(file).use { piece.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        } catch (e: java.io.IOException) {
+            Toast.makeText(this, "Não deu para salvar o recorte", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val source = ImageSource(id)
+        if (!source.load(applicationContext, Uri.fromFile(file))) return
+
+        val fw = piece.width.toFloat() / full.width
+        val fh = piece.height.toFloat() / full.height
+        // distância do centro do pedaço ao centro da imagem, em fração da caixa
+        val ox = (left + piece.width / 2f) / full.width - 0.5f
+        val oy = (top + piece.height / 2f) / full.height - 0.5f
+        val cw = project.width.toFloat()
+        val ch = project.height.toFloat()
+        // novo x, y, w, h de uma caixa (a base ou um keyframe), respeitando o giro
+        fun box(x: Float, y: Float, w: Float, h: Float, rotation: Float): FloatArray {
+            val a = Math.toRadians(rotation.toDouble())
+            val c = kotlin.math.cos(a).toFloat()
+            val sn = kotlin.math.sin(a).toFloat()
+            val dx = ox * w * cw
+            val dy = oy * h * ch
+            val nx = x + w / 2f + (c * dx - sn * dy) / cw
+            val ny = y + h / 2f + (sn * dx + c * dy) / ch
+            return floatArrayOf(nx - w * fw / 2f, ny - h * fh / 2f, w * fw, h * fh)
+        }
+        val index = layers.indexOf(l)
+        if (index < 0) return
+        val n = l.copy(id)
+        n.uri = Uri.fromFile(file).toString()
+        n.effects.removeAll { it.id == CutoutEffect.id }
+        box(l.x, l.y, l.w, l.h, l.rotation).let { n.x = it[0]; n.y = it[1]; n.w = it[2]; n.h = it[3] }
+        for (list in n.tracks) for (i in list.indices) {
+            val k = list[i]
+            val b = box(k.x, k.y, k.w, k.h, k.rotation)
+            list[i] = Keyframe(
+                k.t, b[0], b[1], b[2], b[3], k.rotation, k.opacity, k.z, k.rotX, k.rotY,
+                k.skewX, k.skewY, k.curve.copyOf(), k.bend
+            )
+        }
+        hub.put(id, source)
+        layers[index] = n
+        layers.forEach { if (it.parentId == l.id) it.parentId = id }
+        binding.composition.layers = scopeLayers()
+        select(n)
+        refreshClips()
+        setTime(time)
+        commit()
+    }
+
+    /** Botão flutuante "Recortar": só aparece com um objeto visual selecionado e a janela de ferramentas à mostra. */
+    private fun setupCutButton() {
+        val panels = intArrayOf(
+            R.id.propPanel, R.id.effectsPanel, R.id.transformPanel, R.id.curvePanel,
+            R.id.shapeEditPanel, R.id.fillPanel, R.id.addPanel
+        )
+        binding.root.viewTreeObserver.addOnGlobalLayoutListener {
+            val b = _binding ?: return@addOnGlobalLayoutListener
+            val l = selected
+            val show = l != null && !l.isNull && l.kind == LayerKind.IMAGE &&
+                b.toolsPanel.root.visibility == View.VISIBLE &&
+                panels.none { findViewById<View>(it)?.visibility == View.VISIBLE }
+            val vis = if (show) View.VISIBLE else View.GONE
+            if (b.btnCut.visibility != vis) b.btnCut.visibility = vis
+        }
+        binding.btnCut.setOnClickListener {
+            val l = selected ?: return@setOnClickListener
+            val e = EffectRegistry.create(CutoutEffect.id, "default") ?: return@setOnClickListener
+            openMaskEditor(l, e)
+        }
     }
 
     /** Mostra o objeto sozinho (sem rotação nem distorção) e abre a tela de desenhar a área do efeito. */
@@ -426,6 +553,7 @@ class ProjectActivity : AppCompatActivity() {
 
         applyComposition(project.width, project.height, project.background)
         setupTopBar()
+        setupCutButton()
 
         effectsPanel = EffectListPanel(
             activity = this,

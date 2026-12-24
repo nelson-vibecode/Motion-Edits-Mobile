@@ -476,6 +476,16 @@ object EffectCatalog {
         ),
         EffectCategory.COLOR_LIGHT to listOf(
             EffectItem(
+                id = "glow_total",
+                title = "Brilho total",
+                english = "Full Glow",
+                hint = "Luz na imagem toda e bordas desfocadas",
+                description = "A luz cobre a imagem, as partes claras estouram e as bordas brilham com desfoque. Dá para desenhar onde o brilho aparece e escolher as cores.",
+                tags = listOf("Cor", "Luz", "Brilho", "Anime"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            ),
+            EffectItem(
                 id = "color_bright_contrast",
                 title = "Brilho e contraste",
                 english = "Brightness & Contrast",
@@ -646,6 +656,18 @@ object EffectCatalog {
                 hint = "Dá uma distância (Z) a cada camada",
                 description = "Dá a esta camada uma distância (Z). Copie o efeito para as outras camadas, anime a mesma câmera em todas e só mude o Z: as de perto andam mais e as de longe andam menos.",
                 tags = listOf("2.5D", "Camadas", "Z", "Mangá"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
+            )
+        ),
+        EffectCategory.MATTE to listOf(
+            EffectItem(
+                id = "chroma_key",
+                title = "Chroma key (tela verde)",
+                english = "Chroma Key",
+                hint = "Apaga o fundo verde",
+                description = "Deixa transparente a cor escolhida (verde por padrão) para aparecer o que está na camada de baixo.",
+                tags = listOf("Chroma", "Tela verde", "Recorte", "Máscara"),
                 presets = emptyList(),
                 icon = EffectIconKind.WARP
             )

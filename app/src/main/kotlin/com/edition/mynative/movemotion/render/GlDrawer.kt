@@ -168,6 +168,7 @@ class GlDrawer {
     private val ptB = FloatArray(24 * 4)
     private var uQuad = -1
     private var uWFlip = -1
+    private var uBx = -1
     private var uWM0 = -1
     private var uWM1 = -1
     private var uWM2 = -1
@@ -186,6 +187,18 @@ class GlDrawer {
             GLES20.glDeleteTextures(1, intArrayOf(eldest.value), 0)
             return true
         }
+    }
+
+    /** A área do Recorte quando ele é a ÚNICA coisa da camada (sem distorção, Rig ou outro efeito); senão null. */
+    private fun soloCutMask(w: WarpData): WarpMask? {
+        val fx = w.fx ?: return null
+        if (w.fxCount != 1 || fx[0] != 29f || fx[1] > 0.5f) return null
+        if (w.v[0] != 0f || w.v[4] != 0f || w.v[8] != 0f) return null
+        if (w.count > 0 || w.field != null || w.rig != null) return null
+        val t = w.fxt
+        if (t != null && (t[0] != 0f || t[1] != 0f || t[2] != 0f || t[3] != 1f)) return null
+        val i = w.fxm?.get(0)?.toInt() ?: return null
+        return w.masks.getOrNull(i)
     }
 
     private fun warpMaskTexture(m: WarpMask): Int {
@@ -347,7 +360,8 @@ class GlDrawer {
         "uWM0",
         "uWM1",
         "uWM2",
-        "uLod"
+        "uLod",
+        "uBx"
     )
 
     private fun applyLocs(a: IntArray) {
@@ -396,6 +410,7 @@ class GlDrawer {
         uDS = a[42]
         uQuad = a[43]
         uWFlip = a[44]
+        uBx = a[49]
         uWM0 = a[45]
         uWM1 = a[46]
         uWM2 = a[47]
@@ -636,6 +651,10 @@ class GlDrawer {
         // distorção (categoria Distorção): na camada em si e no quadro do grupo; nunca no contorno (borda)
         val wp = l.warp
         var warpUse = warpOn && !warpFailed && wp != null && wp.v.size >= 36
+        // só o Recorte (sem distorção, Rig ou outro efeito): o shader leve recorta pela máscara, sem engasgar o vídeo
+        val cutMask = if (warpUse && flip == 0f) soloCutMask(wp!!) else null
+        val cutTex = if (cutMask != null) warpMaskTexture(cutMask) else 0
+        if (cutTex != 0) warpUse = false
         // efeitos por cima (Aura, Fumaça, desfoques...) e Rig só existem no shader COMPLETO, o mais pesado
         var fxUse = warpUse && ((wp!!.fx != null && wp.fxCount > 0) || (wp.rig != null && wp.rigV != null))
         var prog: Prog? = null
@@ -671,6 +690,7 @@ class GlDrawer {
         GLES20.glUniform1f(uAlpha, alpha.coerceIn(0f, 1f))
         GLES20.glUniform1f(uFlip, flip)
         if (warpUse) {
+            GLES20.glUniform2f(uBx, if (rigOn) 1f else growX, if (rigOn) 1f else growY)
             val wv = wp!!.v
             GLES20.glUniform4fv(uWA, 3, wv, 0)
             GLES20.glUniform4fv(uWB, 3, wv, 12)
@@ -792,9 +812,10 @@ class GlDrawer {
             }
             GLES20.glUniform1f(uWFlip, flip)
         }
-        if (maskTex != 0) {
+        val useMask = if (maskTex != 0) maskTex else cutTex
+        if (useMask != 0) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTex)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, useMask)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glUniform1f(uUseMask, 1f)
         } else {
@@ -1538,6 +1559,7 @@ class GlDrawer {
             uniform sampler2D uWM1;
             uniform sampler2D uWM2;
             uniform vec2 uQuad;   // tamanho da camada na tela (px)
+            uniform vec2 uBx; // quanto a caixa de um grupo cresceu (1 = nada): a distorção usa a caixa original
             uniform float uWFlip; // 1 = textura de quadro fora da tela (nasce de ponta-cabeça)
             uniform float uLod;   // 0 = qualidade cheia; 1..4 = menos amostras nos efeitos (aparelho fraco / engasgando)
             const float PI = 3.14159265;
@@ -1805,9 +1827,9 @@ class GlDrawer {
 
             // uv da camada (origem no topo) -> uv de onde ler; gMask apaga o que veio de fora da camada
             vec2 warpUV(vec2 uv) {
-                float m = min(uQuad.x, uQuad.y);
-                vec2 sc = uQuad / m;
-                vec2 P = (uv - 0.5) * sc;
+                vec2 bq = uQuad / uBx;
+                vec2 sc = bq / min(bq.x, bq.y);
+                vec2 P = (uv - 0.5) * uBx * sc;
                 gFix = 0.0;
                 for (int i = 0; i < 3; i++) {
                     if (uWA[i].x < 0.5) break;
@@ -1838,7 +1860,7 @@ class GlDrawer {
                     vec2 uvq = clamp(P / sc + 0.5, 0.0, 1.0);
                     P += dfAt(uvq) * uDS.x * sc;
                 }
-                vec2 r = P / sc + 0.5;
+                vec2 r = (P / sc) / uBx + 0.5;
                 vec2 e = clamp(r * uQuad + 0.5, 0.0, 1.0) * clamp((1.0 - r) * uQuad + 0.5, 0.0, 1.0);
                 gMask = e.x * e.y;
                 return r;
@@ -1983,6 +2005,7 @@ class GlDrawer {
                 float sn = sin(gAT.z);
                 p = vec2(cs * p.x + sn * p.y, -sn * p.x + cs * p.y) / gAT.w;
                 lv = p / gASC + gAP;
+                lv = (lv - 0.5) * uBx + 0.5; // área desenhada: relativa à caixa original
                 if (lv.x < 0.0 || lv.x > 1.0 || lv.y < 0.0 || lv.y > 1.0) return 0.0;
                 return areaAt(int(mi + 0.5), lv);
             }
@@ -2682,10 +2705,63 @@ class GlDrawer {
                 return vec4(c.xyz * al, al) + o * (1.0 - al);
             }
 
+            // Brilho total (28): a=(28, força, cobertura, borda) b=(desfoque, luz rgb) c=(estouro, borda rgb)
+            vec4 fxGlowTotal(vec4 o, vec2 uv, vec4 a, vec4 b, vec4 c, float mi) {
+                float gate = 1.0;
+                if (mi > -0.5) gate = auraSrc(uv, mi);
+                if (gate <= 0.001) return o;
+                vec2 sc = uQuad / min(uQuad.x, uQuad.y);
+                float turn = fh(dot(gl_FragCoord.xy, vec2(0.1299, 0.7823))) * 0.785398;
+                float open = 0.0;
+                vec3 bl = vec3(0.0);
+                for (int j = 0; j < 8; j++) {
+                    float ang = float(j) * 0.785398 + turn;
+                    float r = mod(float(j), 2.0) < 0.5 ? 1.0 : 0.5;
+                    vec4 s = fxTap(uv + vec2(cos(ang), sin(ang)) * (a.w * r) / sc);
+                    open += 1.0 - s.a;
+                    bl += s.rgb * smoothstep(0.55, 0.95, dot(s.rgb, vec3(0.299, 0.587, 0.114)));
+                }
+                open *= 0.125;
+                bl *= 0.125;
+                float edge = clamp(open * 2.0, 0.0, 1.0);
+                float al = o.a;
+                vec3 rgb = al > 0.001 ? o.rgb / al : vec3(0.0);
+                rgb = 1.0 - (1.0 - rgb) * (1.0 - clamp(b.yzw * a.z * a.y, 0.0, 1.0));
+                rgb += bl * c.x * a.y * 1.5 * mix(vec3(1.0), b.yzw, 0.5);
+                float eg = clamp(pow(edge, mix(3.0, 0.8, b.x)) * a.y, 0.0, 1.0);
+                rgb = 1.0 - (1.0 - clamp(rgb, 0.0, 1.0)) * (1.0 - c.yzw * eg);
+                rgb = clamp(rgb + vec3(0.45) * pow(edge, 3.0) * a.y, 0.0, 1.0);
+                float halo = clamp((1.0 - open) * 2.0 * a.y, 0.0, 1.0);
+                vec4 lit = vec4(rgb * al, al) + vec4(c.yzw * halo, halo) * (1.0 - al);
+                return mix(o, lit, gate);
+            }
+
+            // Chroma key (30): a=(30, tolerância, suavidade, reflexo) b.xyz=cor a apagar
+            vec4 fxKey(vec4 o, vec4 a, vec4 b) {
+                if (o.a <= 0.001) return o;
+                vec3 rgb = o.rgb / o.a;
+                vec3 lum = vec3(0.299, 0.587, 0.114);
+                vec3 cb = vec3(-0.169, -0.331, 0.5);
+                vec3 cr = vec3(0.5, -0.419, -0.081);
+                vec2 p = vec2(dot(rgb, cb), dot(rgb, cr));
+                vec2 kc = vec2(dot(b.xyz, cb), dot(b.xyz, cr));
+                float keep = smoothstep(a.y, a.y + a.z + 0.001, distance(p, kc));
+                float len = length(kc);
+                if (len > 0.01) {
+                    vec2 dir = kc / len;
+                    p -= dir * max(dot(p, dir), 0.0) * a.w;
+                    float y = dot(rgb, lum);
+                    rgb = clamp(vec3(y + 1.402 * p.y, y - 0.344 * p.x - 0.714 * p.y, y + 1.772 * p.x), 0.0, 1.0);
+                }
+                float al = o.a * keep;
+                return vec4(rgb * al, al);
+            }
+
             vec4 fxStack(vec4 o) {
                 vec2 sc = uQuad / min(uQuad.x, uQuad.y);
                 vec2 fu = vec2(vTex.x, mix(vTex.y, 1.0 - vTex.y, uWFlip));
                 vec2 q = fu * sc;
+                float cut = 1.0;
                 for (int i = 0; i < 3; i++) {
                     if (float(i) >= uFN) break;
                     vec4 a = uFA[i];
@@ -2719,8 +2795,22 @@ class GlDrawer {
                     else if (a.x > 24.5 && a.x < 25.5) o = fxEmotion(o, gUV, a, b, c);
                     else if (a.x > 25.5 && a.x < 26.5) o = fxActionBG(o, gUV, a, b, c);
                     else if (a.x > 26.5 && a.x < 27.5) o = fxDust(o, gUV, a, b, c);
+                    else if (a.x > 27.5 && a.x < 28.5) {
+                        gAT = uFT[i];
+                        gAP = uFP[i];
+                        gASC = sc;
+                        o = fxGlowTotal(o, gUV, a, b, c, uFM[i]);
+                    }
+                    else if (a.x > 28.5 && a.x < 29.5 && uFM[i] > -0.5) {
+                        gAT = uFT[i];
+                        gAP = uFP[i];
+                        gASC = sc;
+                        float m = auraSrc(gUV, uFM[i]); // acompanha a distorção da imagem
+                        cut *= a.y > 0.5 ? 1.0 - m : m;
+                    }
+                    else if (a.x > 29.5 && a.x < 30.5) o = fxKey(o, a, b);
                 }
-                return clamp(o, 0.0, 1.0);
+                return clamp(o, 0.0, 1.0) * cut;
             }
 
             vec2 rigTv(vec2 lu) { return vec2(lu.x, mix(lu.y, 1.0 - lu.y, uWFlip)); }

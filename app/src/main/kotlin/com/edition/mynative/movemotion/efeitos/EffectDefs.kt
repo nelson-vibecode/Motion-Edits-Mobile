@@ -77,7 +77,7 @@ interface EffectDef {
 
 /** Lista de todos os efeitos. Cada categoria mora na própria subpasta de `efeitos/`. */
 object EffectRegistry {
-    private val all: Map<String, EffectDef> = listOf<EffectDef>(RimLightEffect, NeonOutlineEffect, BorderRunnerEffect, ElectricEdgeEffect, HoloEdgeEffect, PunchZoomEffect, CameraShakeEffect, FrameStepEffect, LineBoilEffect, ShockwaveEffect, ChromaticAberrationEffect, HalftoneEffect, MangaBWEffect, HatchEffect, InkLineEffect, SpeedLinesEffect, FocusLinesEffect, KiraSparkleEffect, EmotionMarksEffect, ActionBackgroundEffect, DustFragmentsEffect, Parallax2DEffect, DepthLayerEffect, Perspective3DEffect, GaussianBlurEffect, RadialBlurEffect, RotationalBlurEffect, DirectionalBlurEffect, BrightContrastEffect, HueSaturationEffect, InvertColorsEffect, BlackWhiteEffect, TintEffect, BlinkEffect, PulseOpacityEffect, RandomOffsetEffect, ScaleAssistEffect, RasterTransformEffect, OscillateEffect, MotionBlurEffect,
+    private val all: Map<String, EffectDef> = listOf<EffectDef>(RimLightEffect, NeonOutlineEffect, BorderRunnerEffect, ElectricEdgeEffect, HoloEdgeEffect, PunchZoomEffect, CameraShakeEffect, FrameStepEffect, LineBoilEffect, ShockwaveEffect, ChromaticAberrationEffect, GlowTotalEffect, CutoutEffect, ChromaKeyEffect, HalftoneEffect, MangaBWEffect, HatchEffect, InkLineEffect, SpeedLinesEffect, FocusLinesEffect, KiraSparkleEffect, EmotionMarksEffect, ActionBackgroundEffect, DustFragmentsEffect, Parallax2DEffect, DepthLayerEffect, Perspective3DEffect, GaussianBlurEffect, RadialBlurEffect, RotationalBlurEffect, DirectionalBlurEffect, BrightContrastEffect, HueSaturationEffect, InvertColorsEffect, BlackWhiteEffect, TintEffect, BlinkEffect, PulseOpacityEffect, RandomOffsetEffect, ScaleAssistEffect, RasterTransformEffect, OscillateEffect, MotionBlurEffect,
         StretchPointEffect, LiquifyEffect, RigHumanEffect, RigStickEffect, BlackFlashEffect, ImpactEffect, SmokeEffect, CursedAuraEffect, SlashEffect, WaveWarpEffect, CircularRippleEffect, SwirlEffect, PinchBulgeEffect, InnerPinchBulgeEffect, SqueezeEffect, PixelateEffect, TurbulentDisplaceEffect, MirrorEffect, KaleidoscopeEffect, PolarCoordinatesEffect, TileRotateEffect, TileShiftEffect, TilesEffect, FractalWarpEffect
     ).associateBy { it.id }
 
@@ -174,6 +174,18 @@ object EffectRegistry {
      * Distorções ligadas de [effects] no instante [time], empacotadas para o shader: 3 vetores A, B, C de 3 slots
      * (36 valores). Passam só os 3 primeiros efeitos de distorção. null = nenhuma.
      */
+    /** Fase da onda: soma a Velocidade ao longo do tempo (com velocidade fixa dá o mesmo que velocidade x tempo). */
+    private fun wavePhase(e: LayerEffect, rel: Float, phase: Float, size: Int): Float {
+        val tmp = FloatArray(size)
+        val steps = 64
+        var sum = 0f
+        for (i in 0 until steps) {
+            e.valuesAt(rel * (i + 0.5f) / steps, tmp)
+            sum += tmp[WaveWarpEffect.SPEED]
+        }
+        return phase + sum * rel / steps
+    }
+
     fun warpsOf(effects: List<LayerEffect>, time: Float, start: Float): WarpData? {
         var res: FloatArray? = null
         var masks: Array<WarpMask?>? = null
@@ -187,6 +199,7 @@ object EffectRegistry {
             e.valuesAt(rel, v)
             java.util.Arrays.fill(slot, 0f)
             if (!d.warp(v, rel, slot)) continue
+            if (d === WaveWarpEffect) slot[4] = wavePhase(e, rel, v[WaveWarpEffect.PHASE], v.size)
             val r = res ?: FloatArray(36).also { res = it }
             val em = e.mask
             if (em != null && !maskEditing) {

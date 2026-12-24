@@ -687,7 +687,7 @@ class EffectListPanel(
             if (e.rig != null) pm.menu.add(0, 11, 8, "Apagar o recorte do boneco")
         }
         if (EffectRegistry.hasArea(e.id)) {
-            pm.menu.add(0, 7, 6, if (EffectRegistry.isFxArea(e.id)) (if (e.mask == null) "Desenhar o formato da aura…" else "Editar o formato da aura…") else if (e.mask == null) "Desenhar onde o efeito age…" else "Editar a área do efeito…")
+            pm.menu.add(0, 7, 6, if (e.id == CutoutEffect.id) "Editar o recorte…" else if (e.id == GlowTotalEffect.id) (if (e.mask == null) "Desenhar onde brilha…" else "Editar o desenho do brilho…") else if (EffectRegistry.isFxArea(e.id)) (if (e.mask == null) "Desenhar o formato da aura…" else "Editar o formato da aura…") else if (e.mask == null) "Desenhar onde o efeito age…" else "Editar a área do efeito…")
             if (e.mask != null) pm.menu.add(0, 8, 7, "Remover a área (efeito na camada toda)")
         }
         pm.setOnMenuItemClickListener {
@@ -774,6 +774,9 @@ object EffectCatalogTitles {
         "hatching" -> "Hachura"
         "halftone" -> "Retícula (screentone)"
         "chromatic_aberration" -> "Aberração cromática"
+        "glow_total" -> "Brilho total"
+        "cutout" -> "Recorte"
+        "chroma_key" -> "Chroma key"
         "shockwave" -> "Onda de choque"
         "line_boil" -> "Traço tremido"
         "frame_step" -> "Movimento em quadros"
