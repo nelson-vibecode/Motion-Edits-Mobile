@@ -104,14 +104,26 @@
             android:textColor="#9A9A9A"
             android:textSize="11sp" />
 
-        <!-- Botão giratório (relógio): acerta o tempo do trecho, 0,1 s por passo -->
-        <com.edition.mynative.movemotion.TimeDialView
-            android:id="@+id/cvDial"
-            android:layout_width="76dp"
-            android:layout_height="76dp"
+        <!-- Botões giratórios (knobs): giram o formato do gráfico. Bézier: suavidade do início e do fim; dinâmicas: seus números -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:layout_gravity="bottom|end"
             android:layout_margin="4dp"
-            android:contentDescription="@string/curve_dial" />
+            android:orientation="horizontal">
+
+            <com.edition.mynative.movemotion.KnobView
+                android:id="@+id/cvKnobA"
+                android:layout_width="72dp"
+                android:layout_height="88dp"
+                android:contentDescription="@string/curve_dial" />
+
+            <com.edition.mynative.movemotion.KnobView
+                android:id="@+id/cvKnobB"
+                android:layout_width="72dp"
+                android:layout_height="88dp"
+                android:contentDescription="@string/curve_dial" />
+        </LinearLayout>
     </FrameLayout>
     </LinearLayout>
 

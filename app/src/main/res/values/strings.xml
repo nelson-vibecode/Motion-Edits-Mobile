@@ -227,7 +227,7 @@
     <string name="curve_need_two">Adicione 2 ou mais keyframes para editar a curva</string>
     <string name="curve_apply_all">Aplicar a todos os trechos</string>
     <string name="curve_reset">Voltar para linear</string>
-    <string name="curve_dial">Girar para acertar o tempo do trecho</string>
+    <string name="curve_dial">Girar para mudar o formato da curva</string>
     <string name="curve_copy">Copiar curva</string>
     <string name="curve_paste">Colar curva</string>
     <string name="curve_copied">Curva copiada</string>

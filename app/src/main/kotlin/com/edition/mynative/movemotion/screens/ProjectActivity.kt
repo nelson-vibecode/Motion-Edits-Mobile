@@ -58,8 +58,8 @@ class ProjectActivity : AppCompatActivity() {
     private lateinit var audio: AudioEngine
 
     // Desfazer/refazer: instantâneos JSON das camadas
-    private val undoStack = mutableListOf<String>()
-    private val redoStack = mutableListOf<String>()
+    private val undoStack = mutableListOf<Snap>()
+    private val redoStack = mutableListOf<Snap>()
     private var lastSnap = ""
     private val marks = mutableListOf<Mark>()
     /** Resolução do preview: lado menor em px (144, 240...); 0 = FULL. Só vale para o preview. */
@@ -164,6 +164,60 @@ class ProjectActivity : AppCompatActivity() {
         }
         pushFrame()
         if (::effectsPanel.isInitialized) effectsPanel.refresh()
+    }
+
+    private val vectorEditor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val d = r.data
+        if (r.resultCode != RESULT_OK || d == null) return@registerForActivityResult
+        val path = d.getStringExtra("vec_path") ?: return@registerForActivityResult
+        val box = d.getFloatArrayExtra("vec_box") ?: return@registerForActivityResult
+        if (box.size >= 4) addVectorObject(path, box)
+    }
+
+    private fun openVectorEditor() {
+        vectorEditor.launch(
+            Intent(this, VectorEditorActivity::class.java)
+                .putExtra("comp_w", project.width.toFloat())
+                .putExtra("comp_h", project.height.toFloat())
+        )
+    }
+
+    /** O desenho vetorial vira um objeto de imagem, no mesmo lugar e tamanho em que foi desenhado. */
+    private fun addVectorObject(path: String, box: FloatArray) {
+        val id = UUID.randomUUID().toString()
+        val dir = java.io.File(filesDir, "vectors").apply { mkdirs() }
+        val file = java.io.File(dir, "$id.png")
+        try {
+            java.io.File(path).copyTo(file, overwrite = true)
+        } catch (e: java.io.IOException) {
+            Toast.makeText(this, "Não deu para salvar o desenho", Toast.LENGTH_SHORT).show()
+            return
+        }
+        java.io.File(path).delete()
+        val source = ImageSource(id)
+        val uri = Uri.fromFile(file)
+        if (!source.load(applicationContext, uri)) {
+            Toast.makeText(this, "Não deu para abrir o desenho", Toast.LENGTH_SHORT).show()
+            return
+        }
+        hub.put(id, source)
+        val n = layers.count { it.kind == LayerKind.IMAGE } + 1
+        addLayer(
+            ShapeLayer(
+                id = id,
+                type = ShapeType.SQUARE,
+                name = "Desenho vetorial $n",
+                x = box[0],
+                y = box[1],
+                w = box[2],
+                h = box[3],
+                color = 0xFFFFA726.toInt(),
+                start = time,
+                duration = project.layerSeconds.toFloat().coerceAtLeast(1f),
+                kind = LayerKind.IMAGE,
+                uri = uri.toString()
+            )
+        )
     }
 
     private val maskEditor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -578,6 +632,7 @@ class ProjectActivity : AppCompatActivity() {
             onAddText = { promptText(null) },
             onAddRig = { t -> addRigElement(t) },
             onAddNull = { addNullObject() },
+            onVectorDraw = { openVectorEditor() },
             onOpenChanged = { updateBack() }
         )
         onBackPressedDispatcher.addCallback(this, backCallback)
@@ -908,22 +963,60 @@ class ProjectActivity : AppCompatActivity() {
 
     // ---- Desfazer / refazer ----
 
-    private fun snapshot(): String = org.json.JSONObject()
-        .put("layers", ProjectStore.layersToJson(layers))
-        .put("marks", ProjectStore.marksToJson(marks))
-        .toString()
+    private fun snapshot(): String = snapshotOf(
+        ProjectStore.layersToJson(layers).toString(),
+        ProjectStore.marksToJson(marks).toString()
+    )
+
+    private fun snapshotOf(layersText: String, marksText: String): String =
+        "{\"layers\":" + layersText + ",\"marks\":" + marksText + "}"
+
+    /** Ponto de desfazer: o texto só fica inteiro até ser comprimido em segundo plano (GZIP, ~15x menor). */
+    private class Snap(@Volatile var raw: String?) {
+        @Volatile var zip: ByteArray? = null
+
+        fun text(): String {
+            raw?.let { return it }
+            val z = zip ?: return ""
+            return try {
+                java.util.zip.GZIPInputStream(z.inputStream()).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } catch (e: Throwable) {
+                ""
+            }
+        }
+    }
+
+    private val snapPool = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun snapOf(text: String): Snap {
+        val sn = Snap(text)
+        snapPool.execute {
+            try {
+                val bo = java.io.ByteArrayOutputStream()
+                java.util.zip.GZIPOutputStream(bo).writer(Charsets.UTF_8).use { it.write(text) }
+                sn.zip = bo.toByteArray()
+                sn.raw = null
+            } catch (e: Throwable) {
+                // sem memória para comprimir: mantém o texto como está
+            }
+        }
+        return sn
+    }
 
     /** Chamar depois de qualquer mudança concluída: salva e guarda um ponto de desfazer. */
     private fun commit() {
-        val s = snapshot()
+        // o projeto é montado UMA vez: o mesmo texto serve para o desfazer e para gravar no disco
+        val ls = ProjectStore.layersToJson(layers).toString()
+        val s = snapshotOf(ls, ProjectStore.marksToJson(marks).toString())
         if (s != lastSnap) {
-            undoStack.add(lastSnap)
+            undoStack.add(snapOf(lastSnap))
             if (undoStack.size > 60) undoStack.removeAt(0)
             redoStack.clear()
             lastSnap = s
             updateUndoButtons()
         }
-        saveLayers()
+        ProjectStore.saveLayersText(this, project.id, ls)
+        ProjectStore.saveMarks(this, project.id, marks)
     }
 
     private fun openEffectPicker() {
@@ -938,8 +1031,8 @@ class ProjectActivity : AppCompatActivity() {
         shapeEdit.close()
         fill.close()
         if (undoStack.isEmpty()) return
-        redoStack.add(lastSnap)
-        lastSnap = undoStack.removeAt(undoStack.lastIndex)
+        redoStack.add(snapOf(lastSnap))
+        lastSnap = undoStack.removeAt(undoStack.lastIndex).text()
         applySnapshot(lastSnap)
     }
 
@@ -950,8 +1043,8 @@ class ProjectActivity : AppCompatActivity() {
         shapeEdit.close()
         fill.close()
         if (redoStack.isEmpty()) return
-        undoStack.add(lastSnap)
-        lastSnap = redoStack.removeAt(redoStack.lastIndex)
+        undoStack.add(snapOf(lastSnap))
+        lastSnap = redoStack.removeAt(redoStack.lastIndex).text()
         applySnapshot(lastSnap)
     }
 
@@ -1760,7 +1853,8 @@ class ProjectActivity : AppCompatActivity() {
     private fun showLayerMenu(anchor: View) {
         val t = menuTargets()
         val n = t.size
-        val src = copiedStyle ?: copiedLayers.firstOrNull()
+        // a origem do estilo é a camada "de cima" copiada (o grupo, não um membro dele)
+        val src = copiedStyle ?: copiedLayers.firstOrNull { l -> copiedLayers.none { it.id == l.groupId } }
         val items = mutableListOf<LmItem>()
         items += LmItem(
             R.drawable.ic_lm_selectall, getString(R.string.lm_select_all), layers.isNotEmpty(),
@@ -2053,6 +2147,9 @@ class ProjectActivity : AppCompatActivity() {
         }
         if (what == 0 || what == 3) {
             for (i in s.fx.indices) if (i < t.fx.size) t.fx[i] = s.fx[i]
+            // os efeitos de verdade (lista do painel Efeitos) também vão junto, em cópias novas
+            t.effects.clear()
+            s.effects.forEach { t.effects.add(it.copy()) }
         }
         if (what == 0 || what == 4) {
             t.opacity = s.opacity
@@ -3468,6 +3565,7 @@ class ProjectActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         ProjectStore.flush()
+        snapPool.shutdown()
         if (::hub.isInitialized) hub.release()
         if (::audio.isInitialized) audio.release()
         _binding = null

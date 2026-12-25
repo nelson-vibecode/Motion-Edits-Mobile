@@ -368,10 +368,13 @@ object ProjectStore {
 
     /** Salva as camadas do projeto (um arquivo por projeto). */
     @Synchronized
-    fun saveLayers(ctx: Context, id: String, layers: List<ShapeLayer>) {
-        // o JSON é montado aqui (instantâneo consistente); a escrita no disco vai para a thread de fundo,
-        // e se vierem várias seguidas só a mais nova é gravada
-        val text = layersToJson(layers).toString()
+    fun saveLayers(ctx: Context, id: String, layers: List<ShapeLayer>) =
+        saveLayersText(ctx, id, layersToJson(layers).toString())
+
+    /** Igual a saveLayers, mas com o JSON já pronto (evita montar o projeto duas vezes). */
+    @Synchronized
+    fun saveLayersText(ctx: Context, id: String, text: String) {
+        // a escrita no disco vai para a thread de fundo, e se vierem várias seguidas só a mais nova é gravada
         val target = layersFile(ctx, id)
         writer.submit(id, Runnable {
             val tmp = File(target.parentFile, target.name + ".tmp")

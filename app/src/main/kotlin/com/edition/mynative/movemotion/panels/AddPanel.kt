@@ -36,6 +36,8 @@ class AddPanel(
     private val onAddRig: (Int) -> Unit,
     /** Objeto Nulo (sem desenho, serve de pai para outros objetos). */
     private val onAddNull: () -> Unit,
+    /** Botão "Desenho vetorial": abre a tela do desenho com mira. */
+    private val onVectorDraw: () -> Unit = {},
     private val onOpenChanged: (Boolean) -> Unit
 ) {
 
@@ -88,7 +90,10 @@ class AddPanel(
             Toast.makeText(activity, R.string.coming_soon, Toast.LENGTH_SHORT).show()
         }
         b.btnFreeDraw.setOnClickListener(soon)
-        b.btnVectorDraw.setOnClickListener(soon)
+        b.btnVectorDraw.setOnClickListener {
+            close()
+            onVectorDraw()
+        }
         b.btnTextTool.setOnClickListener { onAddText() }
         b.btnClosePanel.setOnClickListener { close() }
 
