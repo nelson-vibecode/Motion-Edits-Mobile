@@ -192,6 +192,14 @@ class ShapeLayer(
     var pivotY: Float = 0.5f
 
     /**
+     * Ponto de giro: o ponto da camada (frações 0..1 da caixa; 0,5 / 0,5 = o centro) em volta do qual ela gira.
+     * Não mexe nos valores de posição: o desvio que o giro causa entra no [link] (ver [LayerLinks.update]).
+     */
+    var anchorX: Float = 0.5f
+    var anchorY: Float = 0.5f
+    val anchorMoved: Boolean get() = anchorX != 0.5f || anchorY != 0.5f
+
+    /**
      * Ponto FIM (verde escuro): junto com o INÍCIO ([pivotX], [pivotY]) define a direção e o comprimento do
      * trecho que dobra; nele o ângulo da curva é o [bend]. Frações da caixa (podem sair um pouco dela).
      * NaN = automático (ponta da frente do lado maior, como era antes de existir o ponto fim).
@@ -490,6 +498,8 @@ class ShapeLayer(
         it.baseH = baseH
         it.bend = bend
         it.pivotOn = pivotOn
+        it.anchorX = anchorX
+        it.anchorY = anchorY
         it.pivotX = pivotX
         it.pivotY = pivotY
         it.pivot2X = pivot2X
@@ -536,7 +546,7 @@ class ShapeLayer(
             EffectRegistry.scaleOf(effects, fxTime, start, sc)
         }
         // "Mover com": o que o pai manda soma ao desvio, à escala e à rotação do desenho
-        if (parentId != null) {
+        if (parentId != null || anchorMoved) {
             off[0] += link[0]
             off[1] += link[1]
             sc[0] *= link[2]

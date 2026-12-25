@@ -554,6 +554,16 @@ object EffectCatalog {
                 tags = listOf("Preto e branco", "Limiar", "Mangá", "Tinta"),
                 presets = emptyList(),
                 icon = EffectIconKind.WARP
+            ),
+            EffectItem(
+                id = "shade_gradient",
+                title = "Sombra em degradê",
+                english = "Gradient Shade",
+                hint = "Sombra suave dentro do objeto",
+                description = "Escurece um lado do objeto com um degradê que some suave para o outro. Gire o Ângulo para trocar o lado, mexa na Posição para empurrar o degradê e no Tamanho para deixá-lo mais suave. A Luz no lado oposto clareia o outro lado. Fica só dentro do desenho.",
+                tags = listOf("Sombra", "Degradê", "Luz", "Volume", "Cor"),
+                presets = emptyList(),
+                icon = EffectIconKind.WARP
             )
         ),
         EffectCategory.PROCEDURAL to listOf(

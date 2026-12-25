@@ -63,6 +63,15 @@ class CompositionView @JvmOverloads constructor(
             }
         }
 
+    /** Aba Girar aberta: mostra o alvo do ponto de giro da camada selecionada e deixa arrastá-lo. */
+    var anchorEdit = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     /** Falso quando o cadeado está fechado: o preview só mostra, sem selecionar nem mover. */
     var editable = true
 
@@ -104,7 +113,7 @@ class CompositionView @JvmOverloads constructor(
         strokeWidth = 2f * density
     }
 
-    private enum class Mode { NONE, MOVE, RESIZE, PINCH, PIVOT }
+    private enum class Mode { NONE, MOVE, RESIZE, PINCH, PIVOT, ANCHOR }
 
     // ---- Encaixe (ímã) ao mover: gruda no centro, nas bordas do quadro e nas outras camadas ----
     /** Posição "solta" do centro (px) durante o arrasto, antes do encaixe. */
@@ -315,6 +324,16 @@ class CompositionView @JvmOverloads constructor(
             canvas.drawLine(px - r * 1.8f, py, px + r * 1.8f, py, pivotRing)
             canvas.drawLine(px, py - r * 1.8f, px, py + r * 1.8f, pivotRing)
         }
+        if (anchorEdit && !sel.pivotOn) {
+            val ax = cx + (sel.anchorX - 0.5f) * 2f * hw
+            val ay = cy + (sel.anchorY - 0.5f) * 2f * hh
+            val r = 9f * density
+            canvas.drawCircle(ax, ay, r + 3f * density, pivotRing)
+            canvas.drawCircle(ax, ay, r, pivotDot)
+            canvas.drawCircle(ax, ay, r * 0.38f, pivotRing)
+            canvas.drawLine(ax - r * 1.8f, ay, ax + r * 1.8f, ay, pivotRing)
+            canvas.drawLine(ax, ay - r * 1.8f, ax, ay + r * 1.8f, pivotRing)
+        }
         canvas.restoreToCount(save)
         drawParentLink(canvas, sel)
     }
@@ -413,6 +432,15 @@ class CompositionView @JvmOverloads constructor(
                 }
 
                 val sel = selectedLayer()?.takeIf { pickable(it) }
+                if (sel != null && anchorEdit && !sel.pivotOn) {
+                    toLocal(sel, e.x, e.y, tmp)
+                    val ax = (sel.anchorX - 0.5f) * 2f * hw(sel)
+                    val ay = (sel.anchorY - 0.5f) * 2f * hh(sel)
+                    if (hypot(tmp[0] - ax, tmp[1] - ay) <= 32f * density) {
+                        mode = Mode.ANCHOR
+                        return true
+                    }
+                }
                 if (sel != null && pivotEdit && sel.pivotOn) {
                     toLocal(sel, e.x, e.y, tmp)
                     val bw2 = 2f * hw(sel)
@@ -579,6 +607,16 @@ class CompositionView @JvmOverloads constructor(
                         l.y = ccy / height - l.h / 2f
                     }
                     Mode.RESIZE -> resize(l, dxPx, dyPx)
+                    Mode.ANCHOR -> {
+                        toLocal(l, e.x, e.y, tmp)
+                        val w2 = 2f * hw(l)
+                        val h2 = 2f * hh(l)
+                        if (w2 > 0f && h2 > 0f) moveAnchor(
+                            l,
+                            (tmp[0] / w2 + 0.5f).coerceIn(-0.5f, 1.5f),
+                            (tmp[1] / h2 + 0.5f).coerceIn(-0.5f, 1.5f)
+                        )
+                    }
                     Mode.PIVOT -> {
                         toLocal(l, e.x, e.y, tmp)
                         val w2 = 2f * hw(l)
@@ -599,7 +637,7 @@ class CompositionView @JvmOverloads constructor(
                     }
                     else -> Unit
                 }
-                if (mode == Mode.PIVOT) {
+                if (mode == Mode.PIVOT || mode == Mode.ANCHOR) {
                     invalidate()
                     onChanged?.invoke()
                 } else if (mode == Mode.MOVE || mode == Mode.RESIZE) {
@@ -633,6 +671,27 @@ class CompositionView @JvmOverloads constructor(
             }
         }
         return super.onTouchEvent(e)
+    }
+
+    /**
+     * Muda o ponto de giro da camada para ([fx], [fy]) (frações da caixa). Se a camada está girada, o desvio do
+     * giro muda junto; para ela não pular, a posição guardada compensa na mesma medida (só quando o movimento
+     * não tem keyframes, porque senão o valor guardado é recalculado a cada instante).
+     */
+    private fun moveAnchor(l: ShapeLayer, fx: Float, fy: Float) {
+        val a = if (height > 0) width.toFloat() / height else 1f
+        val before = FloatArray(2)
+        val after = FloatArray(2)
+        val rotNow = l.rotation + l.link[4]
+        LayerLinks.anchorShift(l.anchorX, l.anchorY, l.w * l.link[2], l.h * l.link[3], rotNow, a, before)
+        l.anchorX = fx
+        l.anchorY = fy
+        LayerLinks.anchorShift(l.anchorX, l.anchorY, l.w * l.link[2], l.h * l.link[3], rotNow, a, after)
+        if (l.keys(Track.MOVE).isEmpty()) {
+            l.x += before[0] - after[0]
+            l.y += before[1] - after[1]
+        }
+        modified = true
     }
 
     /** Redimensiona pela alça no espaço local; o centro se desloca junto (camada girada). */

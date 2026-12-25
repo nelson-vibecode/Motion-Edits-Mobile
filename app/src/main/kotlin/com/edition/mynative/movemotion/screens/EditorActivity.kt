@@ -33,7 +33,7 @@ class EditorActivity : AppCompatActivity() {
 
         com.edition.mynative.movemotion.engine.FxSettings.load(this)
         binding.btn3d.setOnClickListener {
-            android.widget.Toast.makeText(this, "Animação 3D: em breve", android.widget.Toast.LENGTH_SHORT).show()
+            startActivity(Intent(this, Render25DActivity::class.java))
         }
         binding.btnInfo.setOnClickListener {
             startActivity(android.content.Intent(this, InfoActivity::class.java))

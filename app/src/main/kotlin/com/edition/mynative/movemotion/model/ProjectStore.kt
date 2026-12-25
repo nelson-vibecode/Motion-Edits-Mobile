@@ -171,6 +171,10 @@ object ProjectStore {
                 put("fillAlpha", l.fillAlpha.toDouble())
                 put("bend", l.bend.toDouble())
                 put("pivotOn", l.pivotOn)
+                if (l.anchorMoved) {
+                    put("ax", l.anchorX.toDouble())
+                    put("ay", l.anchorY.toDouble())
+                }
                 put("pivotX", l.pivotX.toDouble())
                 put("pivotY", l.pivotY.toDouble())
                 // NaN não existe em JSON: só grava o ponto fim quando foi posto na mão
@@ -331,6 +335,8 @@ object ProjectStore {
                     effectsFromJson(o.optJSONArray("effects"), layer.effects)
                     layer.bend = o.optDouble("bend", 0.0).toFloat()
                     layer.pivotOn = o.optBoolean("pivotOn", false)
+                    layer.anchorX = o.optDouble("ax", 0.5).toFloat()
+                    layer.anchorY = o.optDouble("ay", 0.5).toFloat()
                     layer.pivotX = o.optDouble("pivotX", 0.0).toFloat()
                     layer.pivotY = o.optDouble("pivotY", 0.5).toFloat()
                     if (o.has("pivot2X") && o.has("pivot2Y")) {
@@ -368,10 +374,13 @@ object ProjectStore {
 
     /** Salva as camadas do projeto (um arquivo por projeto). */
     @Synchronized
-    fun saveLayers(ctx: Context, id: String, layers: List<ShapeLayer>) {
-        // o JSON é montado aqui (instantâneo consistente); a escrita no disco vai para a thread de fundo,
-        // e se vierem várias seguidas só a mais nova é gravada
-        val text = layersToJson(layers).toString()
+    fun saveLayers(ctx: Context, id: String, layers: List<ShapeLayer>) =
+        saveLayersText(ctx, id, layersToJson(layers).toString())
+
+    /** Igual a saveLayers, mas com o JSON já pronto (evita montar o projeto duas vezes). */
+    @Synchronized
+    fun saveLayersText(ctx: Context, id: String, text: String) {
+        // a escrita no disco vai para a thread de fundo, e se vierem várias seguidas só a mais nova é gravada
         val target = layersFile(ctx, id)
         writer.submit(id, Runnable {
             val tmp = File(target.parentFile, target.name + ".tmp")

@@ -1,6 +1,7 @@
 package com.edition.mynative.movemotion
 
 import com.edition.mynative.movemotion.engine.GlContext
+import com.edition.mynative.movemotion.engine.ShaderCache
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.LinearGradient
@@ -12,6 +13,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.opengl.GLES20
+import android.opengl.GLES30
 import android.opengl.GLUtils
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -64,6 +66,11 @@ class GlDrawer {
     private var uFT = -1
     private var uFP = -1
     private var uDF = -1
+    private var uKeyA = -1
+    private var uKeyC = -1
+    private var uShA = -1
+    private var uShB = -1
+    private var uShC = -1
     private var uDS = -1
     private var dfTex = 0
     private var uRG = -1
@@ -189,16 +196,44 @@ class GlDrawer {
         }
     }
 
-    /** A área do Recorte quando ele é a ÚNICA coisa da camada (sem distorção, Rig ou outro efeito); senão null. */
-    private fun soloCutMask(w: WarpData): WarpMask? {
+    /** O que o shader leve consegue sozinho: Recorte (máscara), Chroma key e Sombra em degradê. */
+    private class LiteFx(val mask: WarpMask?, val key: FloatArray?, val shade: FloatArray?)
+
+    /**
+     * Camada cujos únicos efeitos são Recorte e/ou Chroma key (sem distorção, Rig ou outro efeito): o shader leve
+     * resolve, sem usar o completo (que é pesado e derruba a taxa de quadros). Senão null.
+     */
+    private fun liteFx(w: WarpData): LiteFx? {
         val fx = w.fx ?: return null
-        if (w.fxCount != 1 || fx[0] != 29f || fx[1] > 0.5f) return null
+        val n = w.fxCount
+        if (n < 1 || n > 3 || fx.size < 36) return null
         if (w.v[0] != 0f || w.v[4] != 0f || w.v[8] != 0f) return null
         if (w.count > 0 || w.field != null || w.rig != null) return null
-        val t = w.fxt
-        if (t != null && (t[0] != 0f || t[1] != 0f || t[2] != 0f || t[3] != 1f)) return null
-        val i = w.fxm?.get(0)?.toInt() ?: return null
-        return w.masks.getOrNull(i)
+        var mask: WarpMask? = null
+        var key: FloatArray? = null
+        var shade: FloatArray? = null
+        for (i in 0 until n) {
+            val kind = fx[4 * i]
+            if (kind == 29f) {
+                if (mask != null || fx[4 * i + 1] > 0.5f) return null
+                val t = w.fxt
+                if (t != null && (t[4 * i] != 0f || t[4 * i + 1] != 0f || t[4 * i + 2] != 0f || t[4 * i + 3] != 1f)) return null
+                val mi = w.fxm?.get(i)?.toInt() ?: return null
+                mask = w.masks.getOrNull(mi) ?: return null
+            } else if (kind == 30f) {
+                if (key != null) return null
+                key = floatArrayOf(fx[4 * i + 1], fx[4 * i + 2], fx[4 * i + 3], fx[12 + 4 * i], fx[13 + 4 * i], fx[14 + 4 * i])
+            } else if (kind == 31f) {
+                if (shade != null) return null
+                shade = floatArrayOf(
+                    fx[4 * i + 1], fx[4 * i + 2], fx[4 * i + 3], fx[12 + 4 * i], fx[13 + 4 * i],
+                    fx[24 + 4 * i], fx[25 + 4 * i], fx[26 + 4 * i]
+                )
+            } else {
+                return null
+            }
+        }
+        return LiteFx(mask, key, shade)
     }
 
     private fun warpMaskTexture(m: WarpMask): Int {
@@ -361,7 +396,12 @@ class GlDrawer {
         "uWM1",
         "uWM2",
         "uLod",
-        "uBx"
+        "uBx",
+        "uKeyA",
+        "uKeyC",
+        "uShA",
+        "uShB",
+        "uShC"
     )
 
     private fun applyLocs(a: IntArray) {
@@ -411,6 +451,11 @@ class GlDrawer {
         uQuad = a[43]
         uWFlip = a[44]
         uBx = a[49]
+        uKeyA = a[50]
+        uKeyC = a[51]
+        uShA = a[52]
+        uShB = a[53]
+        uShC = a[54]
         uWM0 = a[45]
         uWM1 = a[46]
         uWM2 = a[47]
@@ -436,19 +481,55 @@ class GlDrawer {
 
     /** [flags]: 1 = distorção (MM_WARP), 2 = efeitos por cima e Rig (MM_FX). Devolve null se o aparelho recusar. */
     private fun linkVariant(flags: Int): Prog? {
-        val vs = compile(GLES20.GL_VERTEX_SHADER, VERTEX)
-        if (vs == 0) return null
         val defs = (if (flags and 1 != 0) "#define MM_WARP\n" else "") + (if (flags and 2 != 0) "#define MM_FX\n" else "")
-        val fs = compile(GLES20.GL_FRAGMENT_SHADER, defs + FRAGMENT)
+        // a posição do vértice fica sempre no atributo 0, igual nas três variantes
+        val p = linkCached(VERTEX, defs + FRAGMENT, "aPos")
+        if (p == 0) return null
+        return Prog(p, IntArray(locNames.size) { GLES20.glGetUniformLocation(p, locNames[it]) })
+    }
+
+    /**
+     * Compila e liga um programa, usando o binário guardado no disco quando existe (ES 3+; ver [ShaderCache]).
+     * [bind0]: atributo que fica na posição 0 (null = não fixa). Devolve 0 se o aparelho recusar.
+     */
+    private fun linkCached(vsSrc: String, fsSrc: String, bind0: String?): Int {
+        val key = ShaderCache.key(vsSrc, fsSrc, bind0 ?: "")
+        if (key != null) {
+            val bin = ShaderCache.read(key)
+            if (bin != null) {
+                while (GLES20.glGetError() != GLES20.GL_NO_ERROR) { /* limpa erros antigos */ }
+                val cp = GLES20.glCreateProgram()
+                var good = false
+                try {
+                    GLES30.glProgramBinary(cp, bin.format, bin.data, bin.data.capacity())
+                    val st = IntArray(1)
+                    GLES20.glGetProgramiv(cp, GLES20.GL_LINK_STATUS, st, 0)
+                    good = st[0] != 0 && GLES20.glGetError() == GLES20.GL_NO_ERROR
+                } catch (_: Throwable) {
+                }
+                if (good) return cp
+                // driver não aceitou o binário (atualizou, arquivo ruim): apaga e compila de novo
+                GLES20.glDeleteProgram(cp)
+                ShaderCache.delete(key)
+            }
+        }
+        val vs = compile(GLES20.GL_VERTEX_SHADER, vsSrc)
+        if (vs == 0) return 0
+        val fs = compile(GLES20.GL_FRAGMENT_SHADER, fsSrc)
         if (fs == 0) {
             GLES20.glDeleteShader(vs)
-            return null
+            return 0
         }
         val p = GLES20.glCreateProgram()
         GLES20.glAttachShader(p, vs)
         GLES20.glAttachShader(p, fs)
-        // a posição do vértice fica sempre no atributo 0, igual nas três variantes
-        GLES20.glBindAttribLocation(p, 0, "aPos")
+        if (bind0 != null) GLES20.glBindAttribLocation(p, 0, bind0)
+        if (key != null) {
+            try {
+                GLES30.glProgramParameteri(p, GLES30.GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GLES20.GL_TRUE)
+            } catch (_: Throwable) {
+            }
+        }
         GLES20.glLinkProgram(p)
         GLES20.glDeleteShader(vs)
         GLES20.glDeleteShader(fs)
@@ -456,9 +537,10 @@ class GlDrawer {
         GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
         if (ok[0] == 0) {
             GLES20.glDeleteProgram(p)
-            return null
+            return 0
         }
-        return Prog(p, IntArray(locNames.size) { GLES20.glGetUniformLocation(p, locNames[it]) })
+        if (key != null) ShaderCache.save(key, p)
+        return p
     }
 
     /** Compila já as variantes de distorção (1) e/ou completa (2), antes de alguma camada precisar delas (thread do GL). */
@@ -652,9 +734,13 @@ class GlDrawer {
         val wp = l.warp
         var warpUse = warpOn && !warpFailed && wp != null && wp.v.size >= 36
         // só o Recorte (sem distorção, Rig ou outro efeito): o shader leve recorta pela máscara, sem engasgar o vídeo
-        val cutMask = if (warpUse && flip == 0f) soloCutMask(wp!!) else null
+        var lite = if (warpUse) liteFx(wp!!) else null
+        if (lite != null && lite.mask != null && flip != 0f) lite = null // a máscara do Recorte só vale fora do quadro de grupo
+        val cutMask = lite?.mask
         val cutTex = if (cutMask != null) warpMaskTexture(cutMask) else 0
-        if (cutTex != 0) warpUse = false
+        if (lite != null && (cutMask == null || cutTex != 0)) warpUse = false
+        val keyArr = if (lite != null && !warpUse) lite.key else null
+        val shadeArr = if (lite != null && !warpUse) lite.shade else null
         // efeitos por cima (Aura, Fumaça, desfoques...) e Rig só existem no shader COMPLETO, o mais pesado
         var fxUse = warpUse && ((wp!!.fx != null && wp.fxCount > 0) || (wp.rig != null && wp.rigV != null))
         var prog: Prog? = null
@@ -812,6 +898,22 @@ class GlDrawer {
             }
             GLES20.glUniform1f(uWFlip, flip)
         }
+        if (keyArr != null) {
+            GLES20.glUniform4f(uKeyA, 1f, keyArr[0], keyArr[1], keyArr[2])
+            GLES20.glUniform3f(uKeyC, keyArr[3], keyArr[4], keyArr[5])
+        } else {
+            GLES20.glUniform4f(uKeyA, 0f, 0f, 0f, 0f)
+        }
+        if (shadeArr != null) {
+            val ow = l.w * width
+            val oh = l.h * height
+            val mn = minOf(ow, oh).coerceAtLeast(1f)
+            GLES20.glUniform4f(uShA, 1f, shadeArr[0], shadeArr[1], shadeArr[2])
+            GLES20.glUniform4f(uShB, shadeArr[3], shadeArr[4], ow / mn, oh / mn)
+            GLES20.glUniform3f(uShC, shadeArr[5], shadeArr[6], shadeArr[7])
+        } else {
+            GLES20.glUniform4f(uShA, 0f, 0f, 0f, 0f)
+        }
         val useMask = if (maskTex != 0) maskTex else cutTex
         if (useMask != 0) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
@@ -851,6 +953,8 @@ class GlDrawer {
             GLES20.glUniform4f(uBend, 0f, 0f, 0f, 0f)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }
+        if (keyArr != null) GLES20.glUniform4f(uKeyA, 0f, 0f, 0f, 0f)
+        if (shadeArr != null) GLES20.glUniform4f(uShA, 0f, 0f, 0f, 0f)
     }
 
     private fun makeFbo(w: Int, h: Int): Fbo? {
@@ -915,12 +1019,8 @@ class GlDrawer {
     }
 
     private fun buildGroupProgram(): Int {
-        val vs = compile(
-            GLES20.GL_VERTEX_SHADER,
-            "attribute vec2 aP; void main() { gl_Position = vec4(aP, 0.0, 1.0); }"
-        )
-        val fs = compile(
-            GLES20.GL_FRAGMENT_SHADER,
+        val p = linkCached(
+            "attribute vec2 aP; void main() { gl_Position = vec4(aP, 0.0, 1.0); }",
             "precision mediump float;" +
                 "uniform sampler2D uA; uniform sampler2D uM; uniform vec2 uSize;" +
                 "uniform float uMode; uniform float uOp;" +
@@ -930,21 +1030,10 @@ class GlDrawer {
                 "  float m = texture2D(uM, uv).a;" +
                 "  float k = uMode < 1.5 ? m : 1.0 - m;" +
                 "  gl_FragColor = c * (k * uOp);" +
-                "}"
+                "}",
+            null
         )
-        if (vs == 0 || fs == 0) return 0
-        val p = GLES20.glCreateProgram()
-        GLES20.glAttachShader(p, vs)
-        GLES20.glAttachShader(p, fs)
-        GLES20.glLinkProgram(p)
-        GLES20.glDeleteShader(vs)
-        GLES20.glDeleteShader(fs)
-        val ok = IntArray(1)
-        GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
-        if (ok[0] == 0) {
-            GLES20.glDeleteProgram(p)
-            return 0
-        }
+        if (p == 0) return 0
         gPos = GLES20.glGetAttribLocation(p, "aP")
         gA = GLES20.glGetUniformLocation(p, "uA")
         gM = GLES20.glGetUniformLocation(p, "uM")
@@ -1523,12 +1612,31 @@ class GlDrawer {
             uniform sampler2D uTex;
             uniform sampler2D uMask;
             uniform float uUseMask;
+            uniform vec4 uKeyA;  // Chroma key no shader leve: ligado, tolerância, suavidade, reflexo
+            uniform vec3 uKeyC;  // cor a apagar
+            uniform vec4 uShA;   // Sombra em degradê no shader leve: ligado, intensidade, ângulo, posição
+            uniform vec4 uShB;   // tamanho, luz oposta, proporção x, y do objeto
+            uniform vec3 uShC;   // cor da sombra
             uniform vec3 uRimCol;
             uniform vec2 uRimR;
             uniform vec2 uGrow;
             uniform float uAlpha;
             uniform vec4 uAdj;  // brilho (soma), contraste, saturação, sépia
             uniform vec4 uFx;   // inverter, desfoque, pixelizar (células), vinheta
+            // Sombra em degradê (31): escurece um lado DENTRO do objeto; só muda cor, nunca o alfa
+            vec4 shadeCore(vec4 o, vec2 uv, vec2 sc, float pw, float ang, float pos, float size, float lt, vec3 col) {
+                if (o.a <= 0.001) return o;
+                vec2 d = vec2(cos(ang), sin(ang));
+                vec2 q = (uv - 0.5) * sc;
+                float hx = 0.5 * (abs(d.x * sc.x) + abs(d.y * sc.y));
+                float tt = dot(q, d) / max(2.0 * hx, 0.0001) + 0.5;
+                float w = size * 0.5 + 0.002;
+                float s = smoothstep((1.0 - pos) - w, (1.0 - pos) + w, tt);
+                vec3 rgb = o.rgb / o.a;
+                rgb = mix(rgb, col, s * pw);
+                rgb = 1.0 - (1.0 - rgb) * (1.0 - vec3((1.0 - s) * lt * 0.6));
+                return vec4(clamp(rgb, 0.0, 1.0) * o.a, o.a);
+            }
             #ifdef MM_WARP
             uniform vec4 uWA[3];  // distorção: por slot (até 3 efeitos): tipo, p0, p1, p2
             uniform vec4 uWB[3];  // p3..p6
@@ -2809,6 +2917,7 @@ class GlDrawer {
                         cut *= a.y > 0.5 ? 1.0 - m : m;
                     }
                     else if (a.x > 29.5 && a.x < 30.5) o = fxKey(o, a, b);
+                    else if (a.x > 30.5 && a.x < 31.5) o = shadeCore(o, gUV, sc, a.y, a.z, a.w, b.x, b.y, c.xyz);
                 }
                 return clamp(o, 0.0, 1.0) * cut;
             }
@@ -2887,6 +2996,26 @@ class GlDrawer {
             #else
             #define NOT_RIG true
             #endif
+            // Chroma key só com a conta dele (camada que tem apenas Chroma key / Recorte): não precisa do shader completo
+            vec4 kyLight(vec4 o) {
+                if (o.a <= 0.001) return o;
+                vec3 rgb = o.rgb / o.a;
+                vec3 lum = vec3(0.299, 0.587, 0.114);
+                vec3 cb = vec3(-0.169, -0.331, 0.5);
+                vec3 cr = vec3(0.5, -0.419, -0.081);
+                vec2 p = vec2(dot(rgb, cb), dot(rgb, cr));
+                vec2 kc = vec2(dot(uKeyC, cb), dot(uKeyC, cr));
+                float keep = smoothstep(uKeyA.y, uKeyA.y + uKeyA.z + 0.001, distance(p, kc));
+                float len = length(kc);
+                if (len > 0.01) {
+                    vec2 dir = kc / len;
+                    p -= dir * max(dot(p, dir), 0.0) * uKeyA.w;
+                    float y = dot(rgb, lum);
+                    rgb = clamp(vec3(y + 1.402 * p.y, y - 0.344 * p.x - 0.714 * p.y, y + 1.772 * p.x), 0.0, 1.0);
+                }
+                float al = o.a * keep;
+                return vec4(rgb * al, al);
+            }
             void main() {
                 vec2 uv = vTex;
                 float wmask = 1.0;
@@ -2961,6 +3090,8 @@ class GlDrawer {
                 float v = 1.0 - uFx.w * smoothstep(0.35, 0.95, length(vTex - 0.5) * 1.414);
                 rgb = clamp(rgb * v, 0.0, 1.0);
                 vec4 oc = vec4(rgb * a, a);
+                if (uKeyA.x > 0.5) oc = kyLight(oc);
+                if (uShA.x > 0.5) oc = shadeCore(oc, uv, uShB.zw, uShA.y, uShA.z, uShA.w, uShB.x, uShB.y, uShC);
                 #ifdef MM_FX
                 if (uFN > 0.5) { gUV = uv; gRL = rigLu; oc = fxStack(oc); }
                 #endif

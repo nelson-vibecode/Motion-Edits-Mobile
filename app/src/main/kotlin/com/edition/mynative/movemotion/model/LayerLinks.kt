@@ -28,13 +28,49 @@ object LayerLinks {
         return b
     }
 
+    /**
+     * Desvio do centro (frações da composição) quando a camada de [w] x [h] gira [rotDeg] graus em volta do
+     * ponto de giro ([ax], [ay]) em vez do centro. Sem giro ou com o ponto no centro, é zero. Vale no espaço
+     * com a proporção da tela ([aspect]), para o giro não entortar. Resultado em [out] (x, y).
+     */
+    fun anchorShift(
+        ax: Float, ay: Float, w: Float, h: Float, rotDeg: Float, aspect: Float, out: FloatArray
+    ) {
+        out[0] = 0f
+        out[1] = 0f
+        if (ax == 0.5f && ay == 0.5f) return
+        val a = if (aspect > 0.01f) aspect else 1f
+        val r = Math.toRadians(rotDeg.toDouble())
+        val c = cos(r).toFloat()
+        val s = sin(r).toFloat()
+        // do ponto de giro até o centro
+        val vx = (0.5f - ax) * w * a
+        val vy = (0.5f - ay) * h
+        out[0] = (vx * c - vy * s - vx) / a
+        out[1] = vx * s + vy * c - vy
+    }
+
     /** Recalcula [ShapeLayer.link] de todas as camadas. [aspect] = largura / altura da composição. */
-    fun update(layers: List<ShapeLayer>, aspect: Float) {
+    fun update(layers: List<ShapeLayer>, aspect: Float) = solveParents(layers, aspect)
+
+    /** Soma ao [ShapeLayer.link] o desvio do ponto de giro livre (o pai já inclui o dele quando o filho é calculado). */
+    private fun addAnchor(l: ShapeLayer, aspect: Float) {
+        if (!l.anchorMoved) return
+        val shift = FloatArray(2)
+        anchorShift(l.anchorX, l.anchorY, l.w * l.link[2], l.h * l.link[3], l.rotation + l.link[4], aspect, shift)
+        l.link[0] += shift[0]
+        l.link[1] += shift[1]
+    }
+
+    private fun solveParents(layers: List<ShapeLayer>, aspect: Float) {
         var any = false
         for (l in layers) {
             if (l.parentId != null) any = true else l.resetLink()
         }
-        if (!any) return
+        if (!any) {
+            for (l in layers) addAnchor(l, aspect)
+            return
+        }
         val byId = HashMap<String, ShapeLayer>()
         for (l in layers) byId[l.id] = l
         val done = HashSet<String>()
@@ -46,6 +82,7 @@ object LayerLinks {
             val p = l.parentId?.let { byId[it] }
             if (p == null || p === l || depth > MAX_DEPTH || l.id in busy) {
                 l.resetLink()
+                addAnchor(l, a)
                 done.add(l.id)
                 return
             }
@@ -77,6 +114,7 @@ object LayerLinks {
             k[2] = sx
             k[3] = sy
             k[4] = rot
+            addAnchor(l, a)
             done.add(l.id)
         }
         for (l in layers) solve(l, 0)
