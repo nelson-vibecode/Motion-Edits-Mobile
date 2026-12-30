@@ -13,7 +13,6 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
-import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.SeekBar
@@ -65,62 +64,6 @@ class PartesActivity : AppCompatActivity() {
     private lateinit var btnExc: Button
 
     private var magic: MagicSelect? = null
-    private var bgPath: String? = null
-
-    // pintar a parte arrancada (depois de Concluir)
-    private var pendNames: Array<String> = emptyArray()
-    private var pendTypes: Array<String> = emptyArray()
-    private var pendPaths: Array<String> = emptyArray()
-    private var paints: Array<String> = emptyArray()
-    private var paintIdx = -1
-
-    private val painter = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        val i = paintIdx
-        paintIdx = -1
-        if (r.resultCode == RESULT_OK && i in paints.indices) {
-            r.data?.getStringExtra("paint_path")?.let { paints[i] = it }
-        }
-        showPaintChooser()
-    }
-
-    /** Pintura manual: abre o editor de área que já existe no Move; o que voltar vira a seleção da parte. */
-    private val paintEditor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        if (r.resultCode != RESULT_OK) return@registerForActivityResult
-        val d = r.data ?: return@registerForActivityResult
-        val part = parts[cur]
-        if (d.getBooleanExtra("mask_clear", false)) {
-            part.mask = null
-            part.pts.clear()
-            part.saved = false
-            refreshCanvas()
-            refreshStatus()
-            return@registerForActivityResult
-        }
-        val mp = d.getStringExtra("mask_path") ?: return@registerForActivityResult
-        setBusy(true, "")
-        worker.execute {
-            var big: Bitmap? = null
-            try {
-                BitmapFactory.decodeFile(mp)?.let { big = fullSizeMask(it) }
-            } catch (t: Throwable) {
-            }
-            runOnUiThread {
-                if (closing) return@runOnUiThread
-                setBusy(false)
-                val b = big
-                if (b == null) {
-                    Toast.makeText(this, "Não deu para ler a pintura", Toast.LENGTH_SHORT).show()
-                } else {
-                    part.mask = b
-                    part.pts.clear()
-                    part.saved = false
-                    refreshCanvas()
-                    refreshStatus("Pintura aplicada em ${part.name}. Um novo toque começa outra seleção.")
-                }
-            }
-        }
-    }
-
     private val worker = Executors.newSingleThreadExecutor()
     private var ready = false
     private var busy = false
@@ -169,7 +112,6 @@ class PartesActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val path = intent.getStringExtra("bg_path")
-        bgPath = path
         val raw = path?.let { BitmapFactory.decodeFile(it) }
         if (raw == null) {
             Toast.makeText(this, "Não deu para abrir o objeto", Toast.LENGTH_SHORT).show()
@@ -199,19 +141,6 @@ class PartesActivity : AppCompatActivity() {
         title.textSize = 16f
         title.setTypeface(title.typeface, android.graphics.Typeface.BOLD)
         top.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val paint = ImageButton(this)
-        paint.setImageResource(R.drawable.ic_brush)
-        paint.setColorFilter(Color.WHITE)
-        paint.contentDescription = "Pintar à mão"
-        paint.setPadding(dp(9), dp(9), dp(9), dp(9))
-        paint.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-        paint.background = GradientDrawable().apply {
-            cornerRadius = dp(12).toFloat()
-            setColor(Color.parseColor("#000000"))
-            setStroke(dp(2), Color.parseColor("#9C4DFF"))
-        }
-        paint.setOnClickListener { openPaint() }
-        top.addView(paint, LinearLayout.LayoutParams(dp(40), dp(40)).apply { setMargins(0, 0, dp(8), 0) })
         val done = button("Concluir") { finishWithParts() }
         style(done, primary = true)
         top.addView(done, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
@@ -363,42 +292,6 @@ class PartesActivity : AppCompatActivity() {
         part.pts.add(floatArrayOf(x, y, if (include) 1f else 0f))
         part.saved = false
         runSelect(part)
-    }
-
-    private fun openPaint() {
-        if (busy || !ready) return
-        val path = bgPath ?: return
-        val part = parts[cur]
-        val i = Intent(this, MaskEditorActivity::class.java)
-            .putExtra("bg_path", path)
-            .putExtra("title", "Pintar: ${part.name}")
-        part.mask?.let { m ->
-            try {
-                val f = File(cacheDir, "parts_paint_in.png")
-                FileOutputStream(f).use { m.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                i.putExtra("mask_path", f.absolutePath)
-            } catch (e: Exception) {
-            }
-        }
-        paintEditor.launch(i)
-    }
-
-    /** Máscara do editor (até 512 px) -> tamanho da imagem, com borda firme. */
-    private fun fullSizeMask(m: Bitmap): Bitmap {
-        val w = bg.width
-        val h = bg.height
-        val up = Bitmap.createScaledBitmap(m, w, h, true)
-        val px = IntArray(w * h)
-        up.getPixels(px, 0, w, 0, 0, w, h)
-        if (up !== m) up.recycle()
-        for (k in px.indices) {
-            val a = (px[k] ushr 24) / 255f
-            val v = ((a - 0.5f) * 3f + 0.5f).coerceIn(0f, 1f)
-            px[k] = ((v * 255f + 0.5f).toInt() shl 24) or 0x00FFFFFF
-        }
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        out.setPixels(px, 0, w, 0, 0, w, h)
-        return out
     }
 
     private fun runSelect(part: Part) {
@@ -592,63 +485,15 @@ class PartesActivity : AppCompatActivity() {
                 types.add(part.type)
                 paths.add(f.absolutePath)
             }
-            pendNames = names.toTypedArray()
-            pendTypes = types.toTypedArray()
-            pendPaths = paths.toTypedArray()
-            paints = Array(names.size) { "" }
-            askPaint()
+            setResult(
+                RESULT_OK,
+                Intent().putExtra("names", names.toTypedArray()).putExtra("types", types.toTypedArray())
+                    .putExtra("paths", paths.toTypedArray())
+            )
+            finish()
         } catch (e: Exception) {
             Toast.makeText(this, "Não deu para guardar as partes", Toast.LENGTH_SHORT).show()
         }
-    }
-
-    /** Ao recortar, o que estava atrás de outra peça fica vazio (a testa atrás do cabelo). Pergunta se quer pintar. */
-    private fun askPaint() {
-        AlertDialog.Builder(this)
-            .setTitle("Pintar a parte arrancada?")
-            .setMessage("Quando uma peça é recortada, o que estava atrás de outra fica vazio (por exemplo, a testa atrás do cabelo). Quer pintar para completar?")
-            .setPositiveButton("Pintar agora") { _, _ -> showPaintChooser() }
-            .setNegativeButton("Agora não") { _, _ -> deliver() }
-            .setCancelable(false)
-            .show()
-    }
-
-    private fun showPaintChooser() {
-        val items = ArrayList<String>()
-        for (i in pendNames.indices) items.add((if (paints[i].isNotEmpty()) "✓ " else "") + pendNames[i])
-        items.add("Terminar")
-        AlertDialog.Builder(this)
-            .setTitle("Qual parte pintar?")
-            .setItems(items.toTypedArray()) { _, which ->
-                if (which >= pendNames.size) deliver() else startPaint(which)
-            }
-            .setCancelable(false)
-            .show()
-    }
-
-    private fun startPaint(i: Int) {
-        val path = bgPath
-        if (path == null) {
-            deliver()
-            return
-        }
-        paintIdx = i
-        painter.launch(
-            Intent(this, PinturaActivity::class.java)
-                .putExtra("bg_path", path)
-                .putExtra("mask_path", pendPaths[i])
-                .putExtra("title", "Pintar: " + pendNames[i])
-                .putExtra("index", i)
-        )
-    }
-
-    private fun deliver() {
-        setResult(
-            RESULT_OK,
-            Intent().putExtra("names", pendNames).putExtra("types", pendTypes)
-                .putExtra("paths", pendPaths).putExtra("paints", paints)
-        )
-        finish()
     }
 
     @Deprecated("Deprecated in Java")
