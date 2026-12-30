@@ -195,6 +195,22 @@
                 android:textSize="12sp"
                 android:visibility="gone" />
 
+            <!-- aba Girar: volta o ponto de giro para o centro da camada -->
+            <TextView
+                android:id="@+id/btnAnchorReset"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|end"
+                android:layout_margin="8dp"
+                android:paddingStart="12dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="6dp"
+                android:text="@string/tf_anchor_reset"
+                android:textColor="@color/white"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
             <!-- Pivot Tail: abre a janela flutuante para mexer nos pontos Início e Fim -->
             <TextView
                 android:id="@+id/btnPivotWindow"

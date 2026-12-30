@@ -15,6 +15,7 @@
     <application
         android:name=".debuglog.DebugLogApp"
         android:allowBackup="true"
+        android:largeHeap="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -59,7 +60,21 @@
             android:exported="false"
             android:theme="@style/AppTheme.Projects" />
         <activity
+            android:name=".PartesActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false"
+            android:theme="@style/AppTheme.Projects" />
+        <activity
+            android:name=".PinturaActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:exported="false"
+            android:theme="@style/AppTheme.Projects" />
+        <activity
             android:name=".MaskEditorActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.Projects" />
+        <activity
+            android:name=".VectorEditorActivity"
             android:exported="false"
             android:theme="@style/AppTheme.Projects" />
         <activity

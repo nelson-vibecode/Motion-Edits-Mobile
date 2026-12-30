@@ -40,6 +40,8 @@ class TransformPanel(
     private val onRoom: (Track) -> Unit,
     /** Pivot Tail ligado na aba Girar: o preview mostra o ponto da cauda e deixa arrastá-lo. */
     private val onPivotEdit: (Boolean) -> Unit = {},
+    /** Aba Girar aberta: o preview mostra o alvo do ponto de giro e deixa arrastá-lo. */
+    private val onAnchorEdit: (Boolean) -> Unit = {},
     /** Outras camadas visíveis (do mesmo grupo) onde a camada [l] pode encaixar ao ser movida no pad. */
     private val snapTargets: (ShapeLayer) -> List<ShapeLayer> = { emptyList() },
     /** Linhas-guia do encaixe no preview (px; NaN apaga). */
@@ -73,6 +75,7 @@ class TransformPanel(
 
     /** Aba Mover: false = X e Y juntos no pad; true = só Z (alterna tocando no ícone de novo). */
     private var moveZ = false
+    private var anchorHintShown = false
     private var proportional = true
     private var fields: List<Field> = emptyList()
 
@@ -96,6 +99,12 @@ class TransformPanel(
             selectTab(Tab.MOVE)
         }
         b.btnTabRotate.setOnClickListener { selectTab(Tab.ROTATE) }
+        b.btnAnchorReset.background = GradientDrawable().apply {
+            cornerRadius = 16f * density
+            setColor(0xFF150C24.toInt())
+            setStroke((1f * density).toInt(), 0xFF5A4A80.toInt())
+        }
+        b.btnAnchorReset.setOnClickListener { resetAnchor() }
         b.btnTabScale.setOnClickListener { selectTab(Tab.SCALE) }
         b.btnTabSkew.setOnClickListener { selectTab(Tab.SKEW) }
 
@@ -192,6 +201,23 @@ class TransformPanel(
         )
     }
 
+    /** Volta o ponto de giro para o centro da camada (a camada não pula: a posição compensa o desvio). */
+    private fun resetAnchor() {
+        val l = layer ?: return
+        val a = previewSize().let { (w, h) -> if (h > 0) w.toFloat() / h else 1f }
+        val before = FloatArray(2)
+        LayerLinks.anchorShift(l.anchorX, l.anchorY, l.w * l.link[2], l.h * l.link[3], l.rotation + l.link[4], a, before)
+        l.anchorX = 0.5f
+        l.anchorY = 0.5f
+        if (l.keys(Track.MOVE).isEmpty()) {
+            l.x += before[0]
+            l.y += before[1]
+        }
+        onChange()
+        onCommit()
+        refresh()
+    }
+
     /** Liga/desliga o Curvar: com ele ligado, o anel Z dobra a camada e X/Y ficam bloqueados. */
     private fun togglePivot() {
         val l = layer ?: return
@@ -232,6 +258,8 @@ class TransformPanel(
         isOpen = false
         pivotWinRef?.hide()
         onPivotEdit(false)
+        onAnchorEdit(false)
+        b.btnAnchorReset.visibility = View.GONE
         b.root.visibility = View.GONE
         layer = null
         onCommit()
@@ -265,6 +293,9 @@ class TransformPanel(
         styleBend(l.pivotOn)
         syncPivotWindow(l)
         onPivotEdit(isOpen && tab == Tab.ROTATE && l.pivotOn)
+        val anchorUi = isOpen && tab == Tab.ROTATE && !l.pivotOn
+        onAnchorEdit(anchorUi)
+        b.btnAnchorReset.visibility = if (anchorUi && l.anchorMoved) View.VISIBLE else View.GONE
         val onKey = l.hasKeyframeAt(room, currentTime())
         b.btnTfKey.imageTintList = android.content.res.ColorStateList.valueOf(if (onKey) accent else white)
         b.btnTfEase.imageTintList = android.content.res.ColorStateList.valueOf(
@@ -307,6 +338,10 @@ class TransformPanel(
         b.tfGizmo.visibility = if (rotate) View.VISIBLE else View.GONE
         b.tfPad.visibility = if (rotate) View.GONE else View.VISIBLE
         b.btnPivotTail.visibility = if (rotate) View.VISIBLE else View.GONE
+        if (rotate && isOpen && !anchorHintShown) {
+            anchorHintShown = true
+            Toast.makeText(activity, R.string.tf_hint_anchor, Toast.LENGTH_LONG).show()
+        }
         if (isOpen) onRoom(room)
         refresh()
     }

@@ -64,6 +64,8 @@ data class LayerSnap(
     /** Ponto fim da dobra (NaN = automático). */
     val pivot2X: Float = Float.NaN,
     val pivot2Y: Float = Float.NaN,
+    /** Redimensionar 2D: [z0, z1, perspectiva, ligado, x0, y0, x1, y1]; null = desligado. */
+    val rs: FloatArray? = null,
     /** Imagem ou vídeo: aceita preenchimento (fundo atrás da mídia) e borda (moldura em volta). */
     val media: Boolean = false,
     /** Camada original deixada no lugar por efeitos de cópia (desenhada ANTES desta); ver buildSnaps. */

@@ -760,6 +760,7 @@ class EffectListPanel(
 object EffectCatalogTitles {
     fun of(id: String): String = when (id) {
         "rim_light" -> "Brilho de borda"
+        "shade_gradient" -> "Sombra em degradê"
         "perspective_3d" -> "Perspectiva 3D"
         "depth_layer" -> "Camada em profundidade"
         "parallax_25d" -> "Paralaxe 2.5D"

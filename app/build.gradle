@@ -72,5 +72,4 @@ dependencies {
     implementation libs.material
     implementation libs.androidx.constraintlayout
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
-    // IA do Rig: recorta o personagem (fundo) e acha o esqueleto (ombros, cotovelos, joelhos...)
 }

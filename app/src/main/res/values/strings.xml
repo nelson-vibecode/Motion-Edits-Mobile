@@ -227,7 +227,7 @@
     <string name="curve_need_two">Adicione 2 ou mais keyframes para editar a curva</string>
     <string name="curve_apply_all">Aplicar a todos os trechos</string>
     <string name="curve_reset">Voltar para linear</string>
-    <string name="curve_dial">Girar para acertar o tempo do trecho</string>
+    <string name="curve_dial">Girar para mudar o formato da curva</string>
     <string name="curve_copy">Copiar curva</string>
     <string name="curve_paste">Colar curva</string>
     <string name="curve_copied">Curva copiada</string>
@@ -405,6 +405,8 @@
     <string name="curve_group_steps">Degraus</string>
     <string name="tf_pivot_tail">Pivot Tail</string>
     <string name="tf_pivot_window">Ajustar pontos</string>
+    <string name="tf_anchor_reset">Centralizar giro</string>
+    <string name="tf_hint_anchor">Ponto de giro: arraste o alvo verde no objeto para escolher em volta de onde ele gira. Ajuste antes de animar o movimento.</string>
     <string name="tf_pivot_start">Início</string>
     <string name="tf_pivot_end">Fim</string>
     <string name="tf_hint_pivot">Gire o anel Z para curvar. Arraste o ponto verde (início, parado) e o verde escuro (fim) para escolher onde e em que direção a camada dobra.</string>

@@ -58,9 +58,10 @@ class ProjectActivity : AppCompatActivity() {
     private lateinit var audio: AudioEngine
 
     // Desfazer/refazer: instantâneos JSON das camadas
-    private val undoStack = mutableListOf<String>()
-    private val redoStack = mutableListOf<String>()
-    private var lastSnap = ""
+    // mexidas pela thread de salvar (commit) e lidas pela principal: listas seguras para as duas
+    private val undoStack = java.util.concurrent.CopyOnWriteArrayList<Snap>()
+    private val redoStack = java.util.concurrent.CopyOnWriteArrayList<Snap>()
+    @Volatile private var lastSnap = ""
     private val marks = mutableListOf<Mark>()
     /** Resolução do preview: lado menor em px (144, 240...); 0 = FULL. Só vale para o preview. */
     private var previewP = 0
@@ -164,6 +165,60 @@ class ProjectActivity : AppCompatActivity() {
         }
         pushFrame()
         if (::effectsPanel.isInitialized) effectsPanel.refresh()
+    }
+
+    private val vectorEditor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val d = r.data
+        if (r.resultCode != RESULT_OK || d == null) return@registerForActivityResult
+        val path = d.getStringExtra("vec_path") ?: return@registerForActivityResult
+        val box = d.getFloatArrayExtra("vec_box") ?: return@registerForActivityResult
+        if (box.size >= 4) addVectorObject(path, box)
+    }
+
+    private fun openVectorEditor() {
+        vectorEditor.launch(
+            Intent(this, VectorEditorActivity::class.java)
+                .putExtra("comp_w", project.width.toFloat())
+                .putExtra("comp_h", project.height.toFloat())
+        )
+    }
+
+    /** O desenho vetorial vira um objeto de imagem, no mesmo lugar e tamanho em que foi desenhado. */
+    private fun addVectorObject(path: String, box: FloatArray) {
+        val id = UUID.randomUUID().toString()
+        val dir = java.io.File(filesDir, "vectors").apply { mkdirs() }
+        val file = java.io.File(dir, "$id.png")
+        try {
+            java.io.File(path).copyTo(file, overwrite = true)
+        } catch (e: java.io.IOException) {
+            Toast.makeText(this, "Não deu para salvar o desenho", Toast.LENGTH_SHORT).show()
+            return
+        }
+        java.io.File(path).delete()
+        val source = ImageSource(id)
+        val uri = Uri.fromFile(file)
+        if (!source.load(applicationContext, uri)) {
+            Toast.makeText(this, "Não deu para abrir o desenho", Toast.LENGTH_SHORT).show()
+            return
+        }
+        hub.put(id, source)
+        val n = layers.count { it.kind == LayerKind.IMAGE } + 1
+        addLayer(
+            ShapeLayer(
+                id = id,
+                type = ShapeType.SQUARE,
+                name = "Desenho vetorial $n",
+                x = box[0],
+                y = box[1],
+                w = box[2],
+                h = box[3],
+                color = 0xFFFFA726.toInt(),
+                start = time,
+                duration = project.layerSeconds.toFloat().coerceAtLeast(1f),
+                kind = LayerKind.IMAGE,
+                uri = uri.toString()
+            )
+        )
     }
 
     private val maskEditor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -298,6 +353,11 @@ class ProjectActivity : AppCompatActivity() {
                 panels.none { findViewById<View>(it)?.visibility == View.VISIBLE }
             val vis = if (show) View.VISIBLE else View.GONE
             if (b.btnCut.visibility != vis) b.btnCut.visibility = vis
+            if (b.btnParts.visibility != vis) b.btnParts.visibility = vis
+        }
+        binding.btnParts.setOnClickListener {
+            val l = selected ?: return@setOnClickListener
+            openPartsEditor(l)
         }
         binding.btnCut.setOnClickListener {
             val l = selected ?: return@setOnClickListener
@@ -413,6 +473,184 @@ class ProjectActivity : AppCompatActivity() {
                 Toast.makeText(this, "Não deu para abrir o editor", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    private var partsTarget: ShapeLayer? = null
+
+    private val partsEditor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        EffectRegistry.maskEditing = false
+        val l = partsTarget
+        partsTarget = null
+        val d = r.data
+        if (l == null || r.resultCode != RESULT_OK || d == null) {
+            pushFrame()
+            return@registerForActivityResult
+        }
+        val names = d.getStringArrayExtra("names") ?: return@registerForActivityResult
+        val types = d.getStringArrayExtra("types") ?: return@registerForActivityResult
+        val paths = d.getStringArrayExtra("paths") ?: return@registerForActivityResult
+        val paints = d.getStringArrayExtra("paints")
+        var made = 0
+        var last: ShapeLayer? = null
+        for (i in names.indices) {
+            val bmp = android.graphics.BitmapFactory.decodeFile(paths[i]) ?: continue
+            val label = if (types[i] == "Parte") names[i] else "${names[i]} (${types[i]})"
+            val pb = paints?.getOrNull(i)?.takeIf { it.isNotEmpty() }?.let { android.graphics.BitmapFactory.decodeFile(it) }
+            val n = cutPart(l, bmp, label, made, pb) ?: continue
+            made++
+            last = n
+        }
+        if (made > 0) {
+            // as partes cobrem o objeto original; ele fica escondido (não é apagado) para não aparecer por baixo
+            l.hidden = true
+            binding.composition.layers = scopeLayers()
+            last?.let { select(it) }
+            refreshClips()
+            setTime(time)
+            commit()
+            Toast.makeText(this, "$made partes criadas. O objeto original ficou escondido.", Toast.LENGTH_LONG).show()
+        }
+        pushFrame()
+    }
+
+    /** Mostra o objeto sozinho (como no Recortar) e abre a tela "Partes do personagem". */
+    private fun openPartsEditor(layer: ShapeLayer) {
+        val src = hub.get(layer)
+        if (layer.kind != LayerKind.IMAGE || src?.bitmap == null) {
+            Toast.makeText(this, "A imagem ainda está carregando", Toast.LENGTH_SHORT).show()
+            return
+        }
+        EffectRegistry.maskEditing = true
+        val snapOf = { l: ShapeLayer ->
+            val s = hub.get(l)
+            if (l.isNull) null
+            else if (l.kind != LayerKind.SHAPE && s?.bitmap == null) null
+            else l.toSnap(s, hub.fillBitmap(l))
+        }
+        val snaps = buildSnaps(listOf(layer), visible = { it === layer }, snap = snapOf, parent = layer.groupId)
+        val own = snaps.lastOrNull() ?: run {
+            EffectRegistry.maskEditing = false
+            return
+        }
+        val flat = own.copy(
+            rotation = 0f, rotX = 0f, rotY = 0f, skewX = 0f, skewY = 0f, bend = 0f, z = 0f,
+            opacity = 1f, ghost = null, pre = emptyList(), warp = null
+        )
+        val cw = project.width.toFloat()
+        val ch = project.height.toFloat()
+        val boxPx = maxOf(flat.w * cw, flat.h * ch, 1f)
+        val s = minOf(1f, 1280f / maxOf(cw, ch), 1536f / boxPx)
+        val rw = (cw * s).toInt().coerceAtLeast(16)
+        val rh = (ch * s).toInt().coerceAtLeast(16)
+        val bx = flat.x * rw
+        val by = flat.y * rh
+        val bw = (flat.w * rw).coerceAtLeast(8f)
+        val bh = (flat.h * rh).coerceAtLeast(8f)
+        binding.player.capture(FrameSnap(0, listOf(flat)), rw, rh) { full ->
+            if (full == null) {
+                EffectRegistry.maskEditing = false
+                Toast.makeText(this, "Não deu para mostrar o objeto", Toast.LENGTH_SHORT).show()
+                return@capture
+            }
+            val out = android.graphics.Bitmap.createBitmap(
+                Math.round(bw).coerceIn(8, 4096), Math.round(bh).coerceIn(8, 4096), android.graphics.Bitmap.Config.ARGB_8888
+            )
+            android.graphics.Canvas(out).drawBitmap(full, -bx, -by, null)
+            full.recycle()
+            try {
+                val bgFile = java.io.File(cacheDir, "parts_bg.png")
+                java.io.FileOutputStream(bgFile).use { out.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                out.recycle()
+                partsTarget = layer
+                partsEditor.launch(Intent(this, PartesActivity::class.java).putExtra("bg_path", bgFile.absolutePath))
+            } catch (ex: Exception) {
+                EffectRegistry.maskEditing = false
+                Toast.makeText(this, "Não deu para abrir as partes", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /**
+     * Cria um objeto novo só com a área [mask] do objeto [l] (igual ao Recortar, mas o original continua na lista).
+     * A parte entra logo acima de [l], depois das partes anteriores ([offset]).
+     */
+    private fun cutPart(l: ShapeLayer, mask: android.graphics.Bitmap, label: String, offset: Int, paintBmp: android.graphics.Bitmap? = null): ShapeLayer? {
+        val src = hub.get(l)?.bitmap ?: return null
+        val full = src.copy(android.graphics.Bitmap.Config.ARGB_8888, true) ?: return null
+        full.setHasAlpha(true)
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        paint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN)
+        android.graphics.Canvas(full).drawBitmap(mask, null, android.graphics.Rect(0, 0, full.width, full.height), paint)
+        // pintura da parte arrancada: entra por cima, mesmo fora da área recortada
+        if (paintBmp != null) {
+            android.graphics.Canvas(full).drawBitmap(
+                paintBmp, null, android.graphics.Rect(0, 0, full.width, full.height),
+                android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+            )
+        }
+        var left = full.width
+        var top = full.height
+        var right = -1
+        var bottom = -1
+        val row = IntArray(full.width)
+        for (y in 0 until full.height) {
+            full.getPixels(row, 0, full.width, 0, y, full.width, 1)
+            for (x in row.indices) {
+                if ((row[x] ushr 24) <= 8) continue
+                if (x < left) left = x
+                if (x > right) right = x
+                if (y < top) top = y
+                bottom = y
+            }
+        }
+        if (right < left) return null
+        val piece = android.graphics.Bitmap.createBitmap(full, left, top, right - left + 1, bottom - top + 1)
+        val id = UUID.randomUUID().toString()
+        val dir = java.io.File(filesDir, "cuts").apply { mkdirs() }
+        val file = java.io.File(dir, "$id.png")
+        try {
+            java.io.FileOutputStream(file).use { piece.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        } catch (e: java.io.IOException) {
+            return null
+        }
+        val source = ImageSource(id)
+        if (!source.load(applicationContext, Uri.fromFile(file))) return null
+
+        val fw = piece.width.toFloat() / full.width
+        val fh = piece.height.toFloat() / full.height
+        val ox = (left + piece.width / 2f) / full.width - 0.5f
+        val oy = (top + piece.height / 2f) / full.height - 0.5f
+        val cw = project.width.toFloat()
+        val ch = project.height.toFloat()
+        fun box(x: Float, y: Float, w: Float, h: Float, rotation: Float): FloatArray {
+            val a = Math.toRadians(rotation.toDouble())
+            val c = kotlin.math.cos(a).toFloat()
+            val sn = kotlin.math.sin(a).toFloat()
+            val dx = ox * w * cw
+            val dy = oy * h * ch
+            val nx = x + w / 2f + (c * dx - sn * dy) / cw
+            val ny = y + h / 2f + (sn * dx + c * dy) / ch
+            return floatArrayOf(nx - w * fw / 2f, ny - h * fh / 2f, w * fw, h * fh)
+        }
+        val index = layers.indexOf(l)
+        if (index < 0) return null
+        val n = l.copy(id)
+        n.name = label
+        n.hidden = false
+        n.uri = Uri.fromFile(file).toString()
+        n.effects.removeAll { it.id == CutoutEffect.id }
+        box(l.x, l.y, l.w, l.h, l.rotation).let { n.x = it[0]; n.y = it[1]; n.w = it[2]; n.h = it[3] }
+        for (list in n.tracks) for (i in list.indices) {
+            val k = list[i]
+            val b = box(k.x, k.y, k.w, k.h, k.rotation)
+            list[i] = Keyframe(
+                k.t, b[0], b[1], b[2], b[3], k.rotation, k.opacity, k.z, k.rotX, k.rotY,
+                k.skewX, k.skewY, k.curve.copyOf(), k.bend
+            )
+        }
+        hub.put(id, source)
+        layers.add(index + 1 + offset, n)
+        return n
     }
 
     /** [l] está dentro de [group], em qualquer nível. */
@@ -578,6 +816,7 @@ class ProjectActivity : AppCompatActivity() {
             onAddText = { promptText(null) },
             onAddRig = { t -> addRigElement(t) },
             onAddNull = { addNullObject() },
+            onVectorDraw = { openVectorEditor() },
             onOpenChanged = { updateBack() }
         )
         onBackPressedDispatcher.addCallback(this, backCallback)
@@ -716,6 +955,7 @@ class ProjectActivity : AppCompatActivity() {
             },
             onRoom = { setRoom(it) },
             onPivotEdit = { binding.composition.pivotEdit = it },
+            onAnchorEdit = { binding.composition.anchorEdit = it },
             snapTargets = { me -> layers.filter { it.id != me.id && it.shown && isVisibleAt(it) && it.groupId == me.groupId } },
             onGuides = { x, y -> binding.composition.setGuides(x, y) }
         )
@@ -908,22 +1148,88 @@ class ProjectActivity : AppCompatActivity() {
 
     // ---- Desfazer / refazer ----
 
-    private fun snapshot(): String = org.json.JSONObject()
-        .put("layers", ProjectStore.layersToJson(layers))
-        .put("marks", ProjectStore.marksToJson(marks))
-        .toString()
+    private fun snapshot(): String = snapshotOf(
+        ProjectStore.layersToJson(layers).toString(),
+        ProjectStore.marksToJson(marks).toString()
+    )
 
-    /** Chamar depois de qualquer mudança concluída: salva e guarda um ponto de desfazer. */
-    private fun commit() {
-        val s = snapshot()
-        if (s != lastSnap) {
-            undoStack.add(lastSnap)
-            if (undoStack.size > 60) undoStack.removeAt(0)
-            redoStack.clear()
-            lastSnap = s
-            updateUndoButtons()
+    private fun snapshotOf(layersText: String, marksText: String): String =
+        "{\"layers\":" + layersText + ",\"marks\":" + marksText + "}"
+
+    /** Ponto de desfazer: o texto só fica inteiro até ser comprimido em segundo plano (GZIP, ~15x menor). */
+    private class Snap(@Volatile var raw: String?) {
+        @Volatile var zip: ByteArray? = null
+
+        fun text(): String {
+            raw?.let { return it }
+            val z = zip ?: return ""
+            return try {
+                java.util.zip.GZIPInputStream(z.inputStream()).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } catch (e: Throwable) {
+                ""
+            }
         }
-        saveLayers()
+    }
+
+    private val snapPool = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun snapOf(text: String): Snap {
+        val sn = Snap(text)
+        snapPool.execute {
+            try {
+                val bo = java.io.ByteArrayOutputStream()
+                java.util.zip.GZIPOutputStream(bo).writer(Charsets.UTF_8).use { it.write(text) }
+                sn.zip = bo.toByteArray()
+                sn.raw = null
+            } catch (e: Throwable) {
+                // sem memória para comprimir: mantém o texto como está
+            }
+        }
+        return sn
+    }
+
+    private val commitPool = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val commitsPending = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Espera os salvamentos/desfazer pendentes terminarem (desfazer, sair da tela e exportar precisam do estado final). */
+    private fun settleCommits() {
+        try {
+            commitPool.submit {}.get(3, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (e: Throwable) {
+        }
+    }
+
+    /**
+     * Chamar depois de qualquer mudança concluída: salva e guarda um ponto de desfazer.
+     * Na thread principal só se tira uma cópia das camadas (barato); montar o texto, comprimir e gravar
+     * roda em segundo plano, para a interface não travar com projetos grandes.
+     */
+    private fun commit() {
+        // se o segundo plano está atrasado, espera um pouco em vez de empilhar cópias na memória
+        if (commitsPending.get() >= 3) settleCommits()
+        val copy = layers.map { it.copy(it.id) }
+        val mk = marks.toList()
+        val pid = project.id
+        commitsPending.incrementAndGet()
+        commitPool.execute {
+            try {
+                val ls = ProjectStore.layersToJson(copy).toString()
+                val s = snapshotOf(ls, ProjectStore.marksToJson(mk).toString())
+                if (s != lastSnap) {
+                    undoStack.add(snapOf(lastSnap))
+                    if (undoStack.size > 60) undoStack.removeAt(0)
+                    redoStack.clear()
+                    lastSnap = s
+                    runOnUiThread { if (_binding != null) updateUndoButtons() }
+                }
+                ProjectStore.saveLayersText(applicationContext, pid, ls)
+                ProjectStore.saveMarks(applicationContext, pid, mk)
+            } catch (e: Throwable) {
+                // sem memória ou erro ao gravar: o próximo commit tenta de novo
+            } finally {
+                commitsPending.decrementAndGet()
+            }
+        }
     }
 
     private fun openEffectPicker() {
@@ -937,9 +1243,10 @@ class ProjectActivity : AppCompatActivity() {
         curve.close()
         shapeEdit.close()
         fill.close()
+        settleCommits()
         if (undoStack.isEmpty()) return
-        redoStack.add(lastSnap)
-        lastSnap = undoStack.removeAt(undoStack.lastIndex)
+        redoStack.add(snapOf(lastSnap))
+        lastSnap = undoStack.removeAt(undoStack.lastIndex).text()
         applySnapshot(lastSnap)
     }
 
@@ -949,9 +1256,10 @@ class ProjectActivity : AppCompatActivity() {
         curve.close()
         shapeEdit.close()
         fill.close()
+        settleCommits()
         if (redoStack.isEmpty()) return
-        undoStack.add(lastSnap)
-        lastSnap = redoStack.removeAt(redoStack.lastIndex)
+        undoStack.add(snapOf(lastSnap))
+        lastSnap = redoStack.removeAt(redoStack.lastIndex).text()
         applySnapshot(lastSnap)
     }
 
@@ -1760,7 +2068,8 @@ class ProjectActivity : AppCompatActivity() {
     private fun showLayerMenu(anchor: View) {
         val t = menuTargets()
         val n = t.size
-        val src = copiedStyle ?: copiedLayers.firstOrNull()
+        // a origem do estilo é a camada "de cima" copiada (o grupo, não um membro dele)
+        val src = copiedStyle ?: copiedLayers.firstOrNull { l -> copiedLayers.none { it.id == l.groupId } }
         val items = mutableListOf<LmItem>()
         items += LmItem(
             R.drawable.ic_lm_selectall, getString(R.string.lm_select_all), layers.isNotEmpty(),
@@ -2053,6 +2362,9 @@ class ProjectActivity : AppCompatActivity() {
         }
         if (what == 0 || what == 3) {
             for (i in s.fx.indices) if (i < t.fx.size) t.fx[i] = s.fx[i]
+            // os efeitos de verdade (lista do painel Efeitos) também vão junto, em cópias novas
+            t.effects.clear()
+            s.effects.forEach { t.effects.add(it.copy()) }
         }
         if (what == 0 || what == 4) {
             t.opacity = s.opacity
@@ -3095,6 +3407,7 @@ class ProjectActivity : AppCompatActivity() {
     }
 
     private fun saveLayers() {
+        settleCommits()
         ProjectStore.saveLayers(this, project.id, layers)
         ProjectStore.saveMarks(this, project.id, marks)
     }
@@ -3467,7 +3780,10 @@ class ProjectActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        settleCommits()
         ProjectStore.flush()
+        commitPool.shutdown()
+        snapPool.shutdown()
         if (::hub.isInitialized) hub.release()
         if (::audio.isInitialized) audio.release()
         _binding = null

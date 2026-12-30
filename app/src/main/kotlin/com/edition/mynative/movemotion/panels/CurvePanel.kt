@@ -134,10 +134,11 @@ class CurvePanel(
             b.cvRooms.addView(tv)
         }
 
-        // botão giratório: cada passo (20°) move o fim do trecho 0,1 s
-        b.cvDial.onStart = { dialStartT = keys.getOrNull(seg + 1)?.t ?: Float.NaN }
-        b.cvDial.onSteps = { steps -> turnDial(steps) }
-        b.cvDial.onEnd = { if (!dialStartT.isNaN()) onCommit(); dialStartT = Float.NaN }
+        // botões giratórios: giram o formato do gráfico (Bézier: suavidade do início e do fim; dinâmicas: seus números)
+        b.cvKnobA.onChange = { v -> turnKnob(0, v) }
+        b.cvKnobB.onChange = { v -> turnKnob(1, v) }
+        b.cvKnobA.onEnd = { onCommit() }
+        b.cvKnobB.onEnd = { onCommit() }
 
         b.cvEditor.onChange = { c -> applyCurve(c, commit = false) }
         b.cvEditor.onEnd = { onCommit() }
@@ -307,7 +308,7 @@ class CurvePanel(
         }
         b.cvEditor.setCurve(k0.curve)
         b.cvInfo.text = infoText(k0, k1)
-        b.cvDial.label = String.format(ptBr, "%.2f s", k1.t - k0.t)
+        syncKnobs(k0.curve)
         b.btnCvPrev.alpha = if (seg > 0) 1f else 0.35f
         b.btnCvNext.alpha = if (seg < k.size - 2) 1f else 0.35f
         updateRoomTabs()
@@ -328,7 +329,75 @@ class CurvePanel(
         if (commit) onCommit()
         val k0 = list[seg]
         if (commit) b.cvEditor.setCurve(k0.curve)
+        if (!knobBusy) syncKnobs(k0.curve)
         b.cvInfo.text = infoText(k0, list[seg + 1])
+    }
+
+    /** true enquanto um botão giratório muda a curva (o gráfico muda, mas os botões não se reajustam). */
+    private var knobBusy = false
+
+    private class KnobSpec(val title: String, val min: Float, val max: Float, val value: Float, val fmt: (Float) -> String)
+
+    private fun pct(v: Float) = String.format(ptBr, "%.0f%%", v * 100f)
+
+    /** O que cada botão controla na curva [c]: Bézier = suavidade do início/fim; dinâmicas = seus números. */
+    private fun knobSpecs(c: FloatArray): Array<KnobSpec?> {
+        val v = FloatArray(8).also { System.arraycopy(c, 0, it, 0, minOf(c.size, 8)) }
+        return when (Curves.typeOf(c)) {
+            Curves.T_BOUNCE -> arrayOf(KnobSpec("Saltos", 1f, 12f, v[5].coerceIn(1f, 12f)) { String.format(ptBr, "%.1f", it) }, null)
+            Curves.T_STEPS -> arrayOf(KnobSpec("Degraus", 2f, 24f, v[5].coerceIn(2f, 24f)) { String.format(ptBr, "%.0f", it) }, null)
+            Curves.T_WAVE -> arrayOf(KnobSpec("Ondas", 1f, 10f, v[5].coerceIn(1f, 10f)) { String.format(ptBr, "%.1f", it) }, null)
+            Curves.T_SPRING -> arrayOf(
+                KnobSpec("Balanços", 1f, 10f, v[5].coerceIn(1f, 10f)) { String.format(ptBr, "%.1f", it) },
+                KnobSpec("Freio", 0.5f, 10f, v[6].coerceIn(0.5f, 10f)) { String.format(ptBr, "%.1f", it) }
+            )
+            Curves.T_NOISE -> arrayOf(
+                KnobSpec("Força", 0f, 0.5f, v[5].coerceIn(0f, 0.5f)) { pct(it * 2f) },
+                KnobSpec("Rapidez", 3f, 48f, v[6].coerceIn(3f, 48f)) { String.format(ptBr, "%.0f", it) }
+            )
+            else -> arrayOf(
+                KnobSpec("Suave início", 0f, 1f, v[0].coerceIn(0f, 1f)) { pct(it) },
+                KnobSpec("Suave fim", 0f, 1f, (1f - v[2]).coerceIn(0f, 1f)) { pct(it) }
+            )
+        }
+    }
+
+    private fun syncKnobs(c: FloatArray) {
+        val sp = knobSpecs(c)
+        val kn = arrayOf(b.cvKnobA, b.cvKnobB)
+        for (i in 0..1) {
+            val s = sp[i]
+            val k = kn[i]
+            k.isEnabled = s != null
+            k.alpha = if (s != null) 1f else 0.25f
+            if (s != null) {
+                k.min = s.min
+                k.max = s.max
+                k.title = s.title
+                k.format = s.fmt
+                k.setValueSilently(s.value)
+            } else {
+                k.title = ""
+                k.format = { "" }
+                k.setValueSilently(k.min)
+            }
+        }
+    }
+
+    /** Girou o botão [which] (0 ou 1) para o valor [v]: muda a curva do trecho e o gráfico na hora. */
+    private fun turnKnob(which: Int, v: Float) {
+        val list = keys
+        if (list.size < 2) return
+        val cur = list[seg].curve
+        val c = FloatArray(8).also { System.arraycopy(cur, 0, it, 0, minOf(cur.size, 8)) }
+        when (Curves.typeOf(cur)) {
+            Curves.T_BEZIER -> if (which == 0) c[0] = v else c[2] = 1f - v
+            else -> c[5 + which] = v
+        }
+        knobBusy = true
+        applyCurve(c, commit = false)
+        knobBusy = false
+        b.cvEditor.setCurve(c)
     }
 
     /**

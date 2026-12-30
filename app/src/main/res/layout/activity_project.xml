@@ -413,6 +413,28 @@
         app:layout_constraintBottom_toTopOf="@id/guideTools"
         app:layout_constraintStart_toStartOf="parent" />
 
+    <!-- Botão flutuante "Partes", ao lado do Recortar -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnParts"
+        android:layout_width="wrap_content"
+        android:layout_height="40dp"
+        android:layout_marginStart="8dp"
+        android:layout_marginBottom="6dp"
+        android:elevation="8dp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:text="Partes"
+        android:textColor="@color/white"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        app:backgroundTint="#000000"
+        app:cornerRadius="20dp"
+        app:layout_constraintBottom_toTopOf="@id/guideTools"
+        app:layout_constraintStart_toEndOf="@id/btnCut"
+        app:strokeColor="#9C4DFF"
+        app:strokeWidth="2dp" />
+
     <!-- Ferramentas da forma selecionada -->
     <include
         android:id="@+id/toolsPanel"
